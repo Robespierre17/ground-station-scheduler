@@ -214,6 +214,17 @@ class DutyCase(BaseModel):
     recommended_ends: list[SatEnd] = Field(default_factory=list)
 
 
+class PassWindow(BaseModel):
+    """One booked contact, and whether the recommendation still buys it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    site_name: str
+    band: str
+    aos: datetime
+    kept: bool
+
+
 class Accounted(BaseModel):
     """Figures already published for this week. Not recomputed into new headlines."""
 
@@ -247,3 +258,4 @@ class Report(BaseModel):
     aws_only_note: str
     duty_case: DutyCase | None = None
     duty_capped: DutyCase | None = None
+    windows: list[PassWindow] = Field(default_factory=list)

@@ -1,59 +1,116 @@
-"""Self-contained HTML comparison. The page loads nothing else."""
+"""Self-contained HTML story for the Helios week.
+
+The page is static. Every figure is formatted from the report. Inter is
+loaded from a CDN when the network allows it; the system stack is the fallback.
+"""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
-from gss.assumptions import SSR_CAPACITY_BYTES
 from gss.formatutil import gb, hours, minutes_label, money, percent
-from gss.models import DutyCase, PlanScore, Report, SatEnd
+from gss.models import DutyCase, PassWindow, PlanScore, Report
 
 _CSS = """
-:root { color-scheme: light; }
+:root {
+  color-scheme: dark;
+  --bg: #07090f;
+  --bg-2: #10151f;
+  --line: rgba(232, 238, 247, 0.12);
+  --text: #e8eef7;
+  --muted: #93a0b5;
+  --accent: #7ee0ff;
+  --accent-dim: rgba(126, 224, 255, 0.14);
+  --warn: #e7c27a;
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: #f4f1ea; color: #1c1915;
-  font-family: "Segoe UI", Helvetica, sans-serif; line-height: 1.45; }
-main { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 2.5rem; }
-header h1 { font-size: 1.45rem; line-height: 1.2; margin: 0 0 0.3rem; font-weight: 650; }
-.kicker { margin: 0; letter-spacing: 0.08em; text-transform: uppercase;
-  font-size: 0.72rem; color: #8c2f2f; font-weight: 650; }
-.dek { margin: 0.4rem 0 0; color: #3f3a33; }
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin: 1rem 0; }
-.tile { background: #fffdf8; border: 1px solid #e2dcd0; border-radius: 8px; padding: 0.65rem 0.75rem; }
-.tile b { display: block; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; }
-.tile span { display: block; color: #5c564c; font-size: 0.82rem; }
-.tile em { font-style: normal; color: #1f6b3a; font-weight: 650; }
-h2 { font-size: 1.05rem; margin: 1.3rem 0 0.4rem; }
-ol.notes { margin: 0; padding-left: 1.2rem; }
-ol.notes li { margin: 0.45rem 0; }
-.plans { list-style: none; margin: 0; padding: 0; }
-.plans li { background: #fffdf8; border: 1px solid #e2dcd0; border-radius: 8px;
-  padding: 0.7rem 0.8rem; margin: 0.45rem 0; }
-.plans li.pick { border-color: #1f6b3a; border-width: 2px; }
-.plans b { display: block; font-size: 1rem; }
-.plans .nums { display: block; margin: 0.2rem 0; font-variant-numeric: tabular-nums; }
-.plans span, .note { color: #5c564c; font-size: 0.82rem; overflow-wrap: break-word; }
-.tile span { overflow-wrap: break-word; }
-figure { margin: 0.6rem 0 0; }
-svg { width: 100%; height: auto; background: #fffdf8; border: 1px solid #e2dcd0; border-radius: 8px; }
-figcaption { color: #5c564c; font-size: 0.82rem; margin-top: 0.35rem; }
-footer { color: #5c564c; font-size: 0.82rem; }
-footer li { margin: 0.35rem 0; }
+html, body { margin: 0; overflow-x: clip; }
+body {
+  background:
+    radial-gradient(900px 420px at 100% -10%, rgba(126, 224, 255, 0.16), transparent 55%),
+    radial-gradient(700px 380px at -20% 8%, rgba(126, 224, 255, 0.08), transparent 50%),
+    var(--bg);
+  color: var(--text);
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+  font-size: 1rem;
+}
+main { max-width: 68rem; margin: 0 auto; padding: 1.25rem 1.1rem 3rem; }
+a { color: var(--accent); }
+h1, h2, h3, p { overflow-wrap: break-word; }
+h3 { margin: 0.2rem 0 0.25rem; font-size: 1rem; }
+h1 { font-size: clamp(1.85rem, 7vw, 3.4rem); line-height: 1.08; letter-spacing: -0.03em;
+  font-weight: 640; margin: 0.35rem 0 0.7rem; }
+h2 { font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -0.02em; margin: 0 0 0.45rem; font-weight: 620; }
+.kicker { margin: 0; letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.72rem;
+  color: var(--accent); font-weight: 650; }
+.lede { color: var(--muted); font-size: 1.05rem; max-width: 38rem; margin: 0; }
+.hero { padding: 1.2rem 0 1.6rem; animation: rise 0.7s ease both; }
+.hero-grid { display: grid; gap: 1.25rem; }
+.saved { margin: 1.1rem 0 0.2rem; }
+.saved b { display: block; font-size: clamp(2.7rem, 12vw, 4.6rem); letter-spacing: -0.04em;
+  line-height: 0.95; font-weight: 680; color: var(--accent); }
+.saved span { color: var(--muted); }
+.pair { margin: 0.2rem 0 0; color: var(--text); }
+.micro { display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.micro li, .card, .step, .budget, .cred {
+  background: rgba(16, 21, 31, 0.86); border: 1px solid var(--line); border-radius: 14px;
+}
+.micro li { padding: 0.7rem 0.75rem; }
+.micro b { display: block; font-size: 1.15rem; }
+.micro span, .card p, .step p, .fine { color: var(--muted); font-size: 0.88rem; }
+.budget { padding: 0.9rem 1rem; }
+.budget b { color: var(--warn); font-size: 1.35rem; letter-spacing: -0.02em; }
+section { margin: 2.2rem 0; }
+.cards, .steps { display: grid; gap: 0.7rem; }
+.card, .step { padding: 0.95rem 1rem; }
+.step em { font-style: normal; color: var(--accent); font-weight: 650; letter-spacing: 0.08em; font-size: 0.75rem; }
+.compare { display: grid; gap: 0.35rem; margin-top: 1rem; }
+.row, .head { display: grid; grid-template-columns: 1.15fr 0.9fr 1fr; gap: 0.35rem;
+  align-items: baseline; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
+.head { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.row b { font-weight: 620; }
+.dim { color: var(--muted); }
+figure { margin: 1rem 0 0; }
+svg { width: 100%; height: auto; display: block; }
+figcaption, .note { color: var(--muted); font-size: 0.88rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.7rem 1rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }
+.legend i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.35rem; }
+.cred { padding: 0.9rem 1rem; margin-top: 0.7rem; }
+details { border: 1px solid var(--line); border-radius: 14px; background: rgba(16, 21, 31, 0.72); margin-top: 0.7rem; }
+summary { cursor: pointer; padding: 0.85rem 1rem; font-weight: 600; }
+details .inner { padding: 0 1rem 1rem; color: var(--muted); }
+details li { margin: 0.4rem 0; }
+footer { display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; margin-top: 2rem; padding-top: 1rem;
+  border-top: 1px solid var(--line); color: var(--muted); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .hero { animation: none; }
+}
+@media (min-width: 800px) {
+  main { padding: 2rem 1.5rem 4rem; }
+  .hero-grid { grid-template-columns: 1.35fr 0.8fr; align-items: end; }
+  .cards { grid-template-columns: 1fr 1fr 1fr; }
+  .steps { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  .micro { grid-template-columns: 1fr 1fr 1fr; }
+}
 """
 
 
 def render_page(report: Report) -> str:
     """Return one HTML document for a phone or a laptop."""
-    title = f"{report.operator} ground station plan"
+    title = f"{report.operator}, across networks"
     body = "\n".join(
         [
-            _header(report, title),
-            _tiles(report),
-            _breakdown(report),
-            _chart(report),
-            _plans(report),
-            _duty(report),
-            _notes(report),
+            _hero(report),
+            _problem(),
+            _steps(),
+            _results(report),
+            _cadence(report),
+            _credibility(report),
+            _method(report),
             _footer(report),
         ]
     )
@@ -63,6 +120,9 @@ def render_page(report: Report) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>{_CSS}</style>
 </head>
 <body>
@@ -74,17 +134,6 @@ def render_page(report: Report) -> str:
 """
 
 
-def _header(report: Report, title: str) -> str:
-    return (
-        "<header>"
-        '<p class="kicker">Helios Imaging · cross-network</p>'
-        f"<h1>{escape(title)}</h1>"
-        f'<p class="dek">{escape(report.week_label)}, UTC. An independent optimizer across '
-        "the networks in the timeline. Not a booking service, and not owned by one provider.</p>"
-        "</header>"
-    )
-
-
 def _by_key(report: Report, key: str) -> PlanScore:
     for plan in report.plans:
         if plan.key == key:
@@ -92,168 +141,426 @@ def _by_key(report: Report, key: str) -> PlanScore:
     raise KeyError(key)
 
 
-def _tiles(report: Report) -> str:
+def _hero(report: Report) -> str:
     booked = _by_key(report, "booked")
     recommended = _by_key(report, "recommended")
-    left_aboard = recommended.end_bytes - booked.end_bytes
-    tiles = [
+    saved = booked.cost_usd - recommended.cost_usd
+    ontime = percent(recommended.ontime_fraction)
+    same = ontime == percent(booked.ontime_fraction)
+    ontime_line = (
+        f"On-time stays {ontime}."
+        if same
+        else (
+            f"On-time {percent(recommended.ontime_fraction)} against "
+            f"{percent(booked.ontime_fraction)}."
+        )
+    )
+    chips = [
+        (ontime, "on time, both plans" if same else "on time, recommended"),
         (
-            money(recommended.cost_usd),
-            f"recommended, booked {money(booked.cost_usd)}. The gap is itemized below.",
-        ),
-        (
-            gb(recommended.delivered_bytes),
-            (
-                f"expected payload, {gb(max(left_aboard, 0.0))} of backlog "
-                "left aboard that booked would have cleared"
-            ),
-        ),
-        (
-            percent(recommended.ontime_fraction),
-            (
-                f"on time, earliest-deadline. {recommended.missed_count} missed, "
-                f"{recommended.pending_count} pending at week end"
-            ),
-        ),
-        (
-            hours(recommended.latency_seconds),
-            f"value-weighted latency, from {hours(booked.latency_seconds)}",
-        ),
-        (
-            minutes_label(recommended.conflict_seconds),
-            f"station conflict, from {minutes_label(booked.conflict_seconds)}",
+            "0"
+            if recommended.conflict_seconds < 30
+            else minutes_label(recommended.conflict_seconds),
+            f"minutes of conflict, from {minutes_label(booked.conflict_seconds)}",
         ),
         (
             str(recommended.paid_twice),
             f"passes paid twice, from {booked.paid_twice}",
         ),
+    ]
+    items = "".join(
+        f"<li><b>{escape(value)}</b><span>{escape(caption)}</span></li>" for value, caption in chips
+    )
+    return (
+        "<header class='hero'><div class='hero-grid'><div>"
+        "<p class='kicker'>Neutral · cross-network</p>"
+        f"<h1>Buy the passes the recorder actually needs.</h1>"
+        f"<p class='lede'>{escape(report.operator)}, {escape(report.week_label)}. "
+        "An independent optimizer across every network in the timeline, "
+        "AWS Ground Station and KSAT among them. Not a booking service, "
+        "and not owned by one provider.</p>"
+        f"<p class='saved'><b>{escape(money(saved))}</b>"
+        "<span>saved on the nominal week</span></p>"
+        f"<p class='pair'>{escape(money(recommended.cost_usd))} recommended against "
+        f"{escape(money(booked.cost_usd))} booked. {escape(ontime_line)} "
+        f"Payload {escape(gb(recommended.delivered_bytes))} against "
+        f"{escape(gb(booked.delivered_bytes))}.</p>"
+        f"<ul class='micro'>{items}</ul>"
+        "</div>"
+        f"{_budget(report)}"
+        "</div></header>"
+    )
+
+
+def _budget(report: Report) -> str:
+    cap = report.duty_capped
+    if cap is None or cap.latency_cap_hours is None:
+        return ""
+    saved = cap.booked_cost_usd - cap.recommended_cost_usd
+    return (
+        "<aside class='budget'>"
+        f"<p class='kicker'>{cap.duty:.0%} imaging · {cap.latency_cap_hours:.0f} h latency budget</p>"
+        f"<p><b>{escape(money(cap.recommended_cost_usd))}</b></p>"
+        f"<p class='fine'>against {escape(money(cap.booked_cost_usd))}, "
+        f"{escape(money(saved))} saved. The optimizer spends down to the latency budget.</p>"
+        "</aside>"
+    )
+
+
+def _problem() -> str:
+    cards = [
         (
-            gb(recommended.peak_bytes),
-            (
-                f"peak fill, {_of_recorder(recommended.peak_bytes)}, "
-                f"from {gb(booked.peak_bytes)} booked"
-            ),
+            "Booked by habit",
+            "Each network's portal suggests a cadence: a command contact every few hours, "
+            "and every payload pass the week offers.",
+        ),
+        (
+            "No view across them",
+            "AWS and KSAT price the same sky differently. Nothing in the middle "
+            "keeps one invoice and drops the other.",
+        ),
+        (
+            "The recorder pays for it",
+            "Bytes the spacecraft cannot hold, and gaps no antenna covers, "
+            "are not visible on a single network's screen.",
         ),
     ]
-    rows = "".join(
-        f"<div class='tile'><b>{escape(value)}</b><span>{escape(caption)}</span></div>"
-        for value, caption in tiles
+    body = "".join(
+        f"<article class='card'><h3>{escape(title)}</h3><p>{escape(text)}</p></article>"
+        for title, text in cards
     )
-    return f"<section class='tiles'>{rows}</section>"
+    return (
+        "<section>"
+        "<p class='kicker'>The problem</p>"
+        "<h2>Networks do not optimize each other.</h2>"
+        "<p class='lede'>Operators overpay, and they keep contacts that do not change what gets down.</p>"
+        f"<div class='cards'>{body}</div>"
+        "</section>"
+    )
 
 
-def _printed_delta(report: Report, plan: PlanScore, booked: PlanScore) -> float:
-    """Dollar gap to print.
-
-    The one-invoice bar uses the itemized invoice line, not a second
-    subtraction. Those two floats sit on a half-dollar and were rounding to
-    $857 on one Python and $858 on another.
-    """
-    if plan.key == "one-invoice":
-        for item in report.savings:
-            if item.key == "invoice":
-                return item.usd
-    return booked.cost_usd - plan.cost_usd
-
-
-def _chart(report: Report) -> str:
-    booked = _by_key(report, "booked")
-    shown = [plan for plan in report.plans if plan.key != "booked"]
-    deltas = [max(0.0, _printed_delta(report, plan, booked)) for plan in shown]
-    top = max(deltas) if deltas else 1.0
-    top = top or 1.0
-    width = 440
-    bar_h = 22
-    gap = 8
-    height = 16 + len(shown) * (bar_h + gap)
-    parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Dollars cheaper than booked">',
+def _steps() -> str:
+    rows = [
+        ("01", "Ingest", "Every pass and each network's rate card, from one timeline."),
+        ("02", "Model", "Imaging onto the recorder, playback off it, earliest deadline first."),
+        ("03", "Choose", "The cheapest set that holds the backlog target and the latency budget."),
+        ("04", "Show", "The booked week beside the recommendation, with the dollars split."),
     ]
-    for index, plan in enumerate(shown):
-        y = 8 + index * (bar_h + gap)
-        delta = _printed_delta(report, plan, booked)
-        length = max(2.0, (max(delta, 0.0) / top) * 180)
-        if plan.key == "recommended":
-            color = "#1f6b3a"
-        elif plan.key == "cadence":
-            color = "#9a9386"
-        else:
-            color = "#1e4d7b"
+    body = "".join(
+        f"<article class='step'><em>{escape(num)}</em><h3>{escape(title)}</h3>"
+        f"<p>{escape(text)}</p></article>"
+        for num, title, text in rows
+    )
+    return (
+        "<section>"
+        "<p class='kicker'>How it works</p>"
+        "<h2>Four steps, one recorder.</h2>"
+        f"<div class='steps'>{body}</div>"
+        "</section>"
+    )
+
+
+def _results(report: Report) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    rows = [
+        ("Cost", money(booked.cost_usd), money(recommended.cost_usd)),
+        ("Payload", gb(booked.delivered_bytes), gb(recommended.delivered_bytes)),
+        ("On time", percent(booked.ontime_fraction), percent(recommended.ontime_fraction)),
+        ("Latency", hours(booked.latency_seconds), hours(recommended.latency_seconds)),
+    ]
+    body = "".join(
+        f"<div class='row'><span>{escape(label)}</span>"
+        f"<span class='dim'>{escape(left)}</span><b>{escape(right)}</b></div>"
+        for label, left, right in rows
+    )
+    ends = _end_line(booked, recommended)
+    return (
+        "<section>"
+        "<p class='kicker'>Results</p>"
+        "<h2>The same week, priced once.</h2>"
+        "<div class='compare'>"
+        "<div class='head'><span></span><span>Booked</span><span>Recommended</span></div>"
+        f"{body}</div>"
+        f"<p class='note'>End fill {escape(ends)}. "
+        f"Recommended peak {escape(gb(recommended.peak_bytes))}, "
+        f"booked peak {escape(gb(booked.peak_bytes))}.</p>"
+        f"{_stack(report)}"
+        "</section>"
+    )
+
+
+def _end_line(booked: PlanScore, recommended: PlanScore) -> str:
+    bits: list[str] = []
+    for sat in recommended.ends:
+        other = next(item for item in booked.ends if item.name == sat.name)
+        bits.append(f"{sat.name} {gb(sat.end_bytes)} against {gb(other.end_bytes)} booked")
+    return ", ".join(bits)
+
+
+def _as_shown(amount: float) -> Decimal:
+    """The dollars ``money`` will print, so grouped lines add up on the page."""
+    cents = Decimal(f"{abs(amount):.6f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if cents >= 100:
+        cents = cents.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return cents
+
+
+def _gap_segments(report: Report) -> list[tuple[str, float, str]]:
+    by = {item.key: item for item in report.savings}
+    if any(key in by for key in ("cadence", "passes", "invoice", "trim")):
+        rows: list[tuple[str, float, str]] = []
+        if "cadence" in by:
+            rows.append((by["cadence"].label, float(_as_shown(by["cadence"].usd)), "#8b93a7"))
+        if "passes" in by:
+            rows.append((by["passes"].label, float(_as_shown(by["passes"].usd)), "#e7c27a"))
+        shown = [_as_shown(by[key].usd) for key in ("invoice", "trim") if key in by]
+        network = float(sum(shown, Decimal(0)))
+        if network > 0:
+            rows.append(("Network decision", network, "#7ee0ff"))
+        return [(label, usd, color) for label, usd, color in rows if usd > 0]
+    palette = ("#8b93a7", "#e7c27a", "#7ee0ff", "#9a9386")
+    return [
+        (item.label, float(_as_shown(item.usd)), palette[index % len(palette)])
+        for index, item in enumerate(report.savings)
+        if item.usd > 0
+    ]
+
+
+def _stack(report: Report) -> str:
+    parts = _gap_segments(report)
+    if not parts:
+        return ""
+    total = sum(usd for _label, usd, _color in parts)
+    width = 640
+    height = 86
+    x = 0.0
+    shapes: list[str] = []
+    for label, usd, color in parts:
+        span = (usd / total) * width if total else 0.0
+        shapes.append(
+            f'<rect x="{x:.1f}" y="18" width="{max(span, 0.5):.1f}" height="28" rx="4" fill="{color}">'
+            f"<title>{escape(label)} {escape(money(usd))}</title></rect>"
+        )
+        x += span
+    legend = "".join(
+        f"<li><i style='background:{color}'></i>{escape(label)}, {escape(money(usd))}</li>"
+        for label, usd, color in parts
+    )
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    gap = booked.cost_usd - recommended.cost_usd
+    return (
+        "<figure>"
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="Split of {escape(money(gap))}">' + "".join(shapes) + "</svg>"
+        f"<figcaption>Of the {escape(money(gap))} gap. "
+        "Command cadence is an operator choice, not a network win.</figcaption>"
+        f"<ul class='legend'>{legend}</ul>"
+        "</figure>"
+    )
+
+
+def _cadence(report: Report) -> str:
+    rows = _command_days(report.windows)
+    if len(rows) < 2:
+        return ""
+    sites = sorted({item.site_name for item in report.windows if item.band == "S"})
+    where = sites[0] if len(sites) == 1 else "the command sites"
+    chart = _day_bars(rows)
+    booked = sum(booked_n for _day, booked_n, _kept in rows)
+    kept = sum(kept_n for _day, _booked_n, kept_n in rows)
+    return (
+        "<section>"
+        "<p class='kicker'>One picture</p>"
+        f"<h2>Command contacts at {escape(where)}.</h2>"
+        "<p class='lede'>Each day, the command contacts that were booked and the ones "
+        "the recommendation still buys.</p>"
+        f"{chart}"
+        f"<p class='note'>{booked} booked command contacts in this picture, {kept} kept.</p>"
+        "</section>"
+    )
+
+
+def _command_days(windows: list[PassWindow]) -> list[tuple[datetime, int, int]]:
+    command = [item for item in windows if item.band == "S"]
+    if not command:
+        return []
+    start = min(item.aos for item in command)
+    origin = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    stop = max(item.aos for item in command)
+    days: list[tuple[datetime, int, int]] = []
+    cursor = origin
+    while cursor.date() <= stop.date():
+        nxt = cursor + timedelta(days=1)
+        mine = [item for item in command if cursor <= item.aos < nxt]
+        days.append((cursor, len(mine), sum(1 for item in mine if item.kept)))
+        cursor = nxt
+    return days
+
+
+def _day_bars(rows: list[tuple[datetime, int, int]]) -> str:
+    width = 640
+    height = 220
+    pad_l, pad_b, pad_t, pad_r = 32, 28, 12, 8
+    inner_w = width - pad_l - pad_r
+    inner_h = height - pad_t - pad_b
+    peak = max(max(booked, kept) for _day, booked, kept in rows) or 1
+    group = inner_w / len(rows)
+    bar = group * 0.28
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Command contacts by day">',
+    ]
+    for frac in (0, 0.5, 1):
+        y = pad_t + inner_h * (1 - frac)
+        label = str(round(peak * frac))
         parts.append(
-            f'<text x="0" y="{y + 15}" font-size="12" fill="#1c1915">{escape(plan.label)}</text>'
+            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{width - pad_r}" y2="{y:.1f}" '
+            f'stroke="rgba(232,238,247,0.12)"/>'
+        )
+        parts.append(f'<text x="0" y="{y + 4:.1f}" fill="#93a0b5" font-size="11">{label}</text>')
+    for index, (day, booked, kept) in enumerate(rows):
+        gx = pad_l + index * group + group * 0.18
+        booked_h = inner_h * (booked / peak)
+        kept_h = inner_h * (kept / peak)
+        parts.append(
+            f'<rect x="{gx:.1f}" y="{pad_t + inner_h - booked_h:.1f}" width="{bar:.1f}" '
+            f'height="{booked_h:.1f}" rx="3" fill="#8b93a7">'
+            f"<title>Booked {booked}</title></rect>"
         )
         parts.append(
-            f'<rect x="130" y="{y}" width="{length:.1f}" height="{bar_h}" rx="4" fill="{color}"/>'
+            f'<rect x="{gx + bar + 3:.1f}" y="{pad_t + inner_h - kept_h:.1f}" width="{bar:.1f}" '
+            f'height="{max(kept_h, 0):.1f}" rx="3" fill="#7ee0ff">'
+            f"<title>Kept {kept}</title></rect>"
         )
         parts.append(
-            f'<text x="{136 + length:.1f}" y="{y + 15}" font-size="12" fill="#1c1915">'
-            f"-{escape(money(delta))}</text>"
+            f'<text x="{gx:.1f}" y="{height - 8}" fill="#93a0b5" font-size="11">{day.day}</text>'
         )
     parts.append("</svg>")
     return (
         "<figure>"
         + "".join(parts)
-        + "<figcaption>Cheaper than the booked week. The S-band bar is a command cadence, "
-        "not a network choice.</figcaption></figure>"
+        + "<ul class='legend'><li><i style='background:#8b93a7'></i>Booked</li>"
+        "<li><i style='background:#7ee0ff'></i>Recommended</li></ul>"
+        "<figcaption>Day of the month. Gray is booked. Blue is still bought.</figcaption>"
+        "</figure>"
     )
 
 
-def _breakdown(report: Report) -> str:
-    items = "".join(
+def _credibility(report: Report) -> str:
+    aurora = next((text for text in report.decisions if "missed its" in text), "")
+    mask = _sentence(report, "5°")
+    price = _ksat_line(report)
+    cards = [text for text in (mask, price, aurora, report.pair_test_note) if text]
+    body = "".join(f"<article class='cred'><p>{escape(text)}</p></article>" for text in cards[:3])
+    return (
+        "<section>"
+        "<p class='kicker'>What is real</p>"
+        "<h2>The physics stays. The prices are labeled.</h2>"
+        f"{body}"
+        "</section>"
+    )
+
+
+def _sentence(report: Report, needle: str) -> str:
+    for line in report.assumptions:
+        if needle in line:
+            head, _sep, _rest = line.partition(". ")
+            return head if head.endswith(".") else head + "."
+    return ""
+
+
+def _ksat_line(report: Report) -> str:
+    for line in report.assumptions:
+        if "not a KSAT tariff" not in line:
+            continue
+        head, _sep, _rest = line.partition(". ")
+        first = head if head.endswith(".") else head + "."
+        return f"{first} They are not a KSAT tariff."
+    return ""
+
+
+def _method(report: Report) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    saving_bits = "".join(
         f"<li><b>{escape(item.label)}, {escape(money(item.usd))}</b> {escape(item.detail)}</li>"
         for item in report.savings
     )
-    minimum = f"<p class='note'>{escape(report.pair_test_note)}</p>"
-    return f"<h2>Where the money goes</h2><ol class='notes'>{items}</ol>{minimum}"
-
-
-def _plans(report: Report) -> str:
-    items: list[str] = []
-    for plan in report.plans:
-        klass = "pick" if plan.key == "recommended" else ""
-        demand = ""
-        if plan.overflow_bytes > 1e6:
-            demand = f" Overflow {gb(plan.overflow_bytes)}."
-        ends = ", ".join(_end_peak(item) for item in plan.ends)
-        items.append(
-            f"<li class='{klass}'><b>{escape(plan.label)}</b>"
-            f"<span class='nums'>{escape(money(plan.cost_usd))} · {escape(gb(plan.delivered_bytes))} "
-            f"expected · {escape(gb(plan.realized_bytes))} with hindsight · "
-            f"{escape(minutes_label(plan.conflict_seconds))} conflict · "
-            f"{plan.paid_twice} paid twice · {plan.passes} passes</span>"
-            f"<span>{escape(plan.blurb)} On time {escape(percent(plan.ontime_fraction))}. "
-            f"Latency {escape(hours(plan.latency_seconds))}. "
-            f"End fill {escape(ends)}.{escape(demand)}</span></li>"
-        )
-    return "<h2>Plans</h2><ul class='plans'>" + "".join(items) + "</ul>"
-
-
-def _duty(report: Report) -> str:
-    case = report.duty_case
-    if case is None:
-        return ""
+    plans = "".join(_plan_line(plan) for plan in report.plans)
+    decisions = "".join(f"<li>{escape(text)}</li>" for text in report.decisions)
+    assumptions = "".join(f"<li>{escape(line)}</li>" for line in report.assumptions)
+    accounted = report.accounted
+    lead = (
+        f"Accounted loss stays {gb(accounted.loss_bytes)}. "
+        f"Actually missing stays {gb(accounted.actually_missing_bytes)}. "
+        f"{report.pair_test_note} {report.aws_only_note}"
+    )
+    duty = _duty_line(report)
     return (
-        "<h2>If imaging were lighter</h2>"
-        f"<p class='note'>At {case.duty:.0%} of the 360 s collect, "
-        f"{escape(money(case.recommended_cost_usd))} against {escape(money(case.booked_cost_usd))}, "
-        f"latency {escape(hours(case.recommended_latency_seconds))} against "
-        f"{escape(hours(case.booked_latency_seconds))}, "
-        f"{escape(_ontime_phrase(case))}. "
-        f"{escape(_end_phrase(case))}"
-        f"{_cap_tail(report)}</p>"
+        "<section>"
+        "<p class='kicker'>Under the page</p>"
+        "<h2>The working numbers.</h2>"
+        f"<p class='note'>{escape(lead)}</p>"
+        f"<p class='note'>Recommended misses {recommended.missed_count}, "
+        f"pending {recommended.pending_count}. Booked misses {booked.missed_count}, "
+        f"pending {booked.pending_count}. "
+        f"{escape(duty)}</p>"
+        "<details><summary>Where the money goes</summary>"
+        f"<div class='inner'><ul>{saving_bits}</ul></div></details>"
+        "<details><summary>The four plans</summary>"
+        f"<div class='inner'><ul>{plans}</ul></div></details>"
+        "<details><summary>Why these passes</summary>"
+        f"<div class='inner'><ol>{decisions}</ol></div></details>"
+        "<details><summary>Assumptions</summary>"
+        f"<div class='inner'><ul>{assumptions}</ul></div></details>"
+        "</section>"
     )
 
 
-def _of_recorder(nbytes: float) -> str:
-    return f"{percent(nbytes / SSR_CAPACITY_BYTES)} of the recorder"
+def _plan_line(plan: PlanScore) -> str:
+    ends = ", ".join(
+        f"{item.name} {gb(item.end_bytes)} (peak {gb(item.peak_bytes)})" for item in plan.ends
+    )
+    return (
+        f"<li><b>{escape(plan.label)}</b> {escape(money(plan.cost_usd))}, "
+        f"{escape(gb(plan.delivered_bytes))} expected, "
+        f"{escape(gb(plan.realized_bytes))} with hindsight, "
+        f"{escape(minutes_label(plan.conflict_seconds))} conflict, "
+        f"{plan.paid_twice} paid twice, {plan.passes} passes. "
+        f"On time {escape(percent(plan.ontime_fraction))}. "
+        f"Latency {escape(hours(plan.latency_seconds))}. End fill {escape(ends)}.</li>"
+    )
 
 
-def _end_peak(item: SatEnd) -> str:
-    return f"{item.name} {gb(item.end_bytes)} (peak {gb(item.peak_bytes)})"
+def _duty_line(report: Report) -> str:
+    case = report.duty_case
+    if case is None:
+        return ""
+    text = (
+        f"At {case.duty:.0%} of the collect, {money(case.recommended_cost_usd)} against "
+        f"{money(case.booked_cost_usd)}, latency {hours(case.recommended_latency_seconds)} against "
+        f"{hours(case.booked_latency_seconds)}, {_ontime_phrase(case)}. {_end_phrase(case)}"
+    )
+    cap = report.duty_capped
+    if (
+        cap is None
+        or cap.latency_cap_hours is None
+        or cap.recommended_cost_usd == case.recommended_cost_usd
+    ):
+        return text
+    saved = cap.booked_cost_usd - cap.recommended_cost_usd
+    return (
+        text
+        + f" A {cap.latency_cap_hours:.0f} h latency budget spends down to "
+        + f"{money(cap.recommended_cost_usd)} ({money(saved)} under booked), "
+        + f"latency {hours(cap.recommended_latency_seconds)} against "
+        + f"{hours(cap.booked_latency_seconds)} booked. {_end_phrase(cap)}"
+    )
 
 
 def _end_phrase(case: DutyCase) -> str:
-    bits: list[str] = []
+    bits = []
     for sat in case.recommended_ends:
         booked = next(item for item in case.booked_ends if item.name == sat.name)
         bits.append(f"{sat.name} {gb(sat.end_bytes)} against {gb(booked.end_bytes)} booked")
@@ -270,50 +577,11 @@ def _ontime_phrase(case: DutyCase) -> str:
     return f"on time {recommended} against {booked}"
 
 
-def _cap_tail(report: Report) -> str:
-    sentence = _cap_sentence(report)
-    if not sentence:
-        return ""
-    return " " + sentence
-
-
-def _cap_sentence(report: Report) -> str:
-    """The latency budget, omitted when it buys the same plan as the slack."""
-    cap = report.duty_capped
-    if cap is None or cap.latency_cap_hours is None:
-        return ""
-    case = report.duty_case
-    if case is not None and cap.recommended_cost_usd == case.recommended_cost_usd:
-        return ""
-    saved = cap.booked_cost_usd - cap.recommended_cost_usd
-    return (
-        f"A {cap.latency_cap_hours:.0f} h latency budget spends down to "
-        f"{money(cap.recommended_cost_usd)} ({money(saved)} under booked), "
-        f"latency {hours(cap.recommended_latency_seconds)} against "
-        f"{hours(cap.booked_latency_seconds)} booked. {_end_phrase(cap)}"
-    )
-
-
-def _notes(report: Report) -> str:
-    items = "".join(f"<li>{escape(text)}</li>" for text in report.decisions)
-    demand = (
-        "The recommendation meets the week's collects."
-        if report.meets_demand
-        else ("The recommendation does not finish the week's collects inside the recorder.")
-    )
-    accounted = report.accounted
-    lead = (
-        f"{demand} Accounted loss stays {gb(accounted.loss_bytes)}. "
-        f"Actually missing stays {gb(accounted.actually_missing_bytes)}, the Troll TR-4 holes. "
-        f"Portal rows flagged on two networks: {accounted.portal_pairs}. "
-        f"Invoices that are really paid twice: {accounted.commercial_pairs}."
-    )
-    return (
-        f"<h2>Why these passes</h2><p class='note'>{escape(lead)} "
-        f"{escape(report.aws_only_note)}</p><ol class='notes'>{items}</ol>"
-    )
-
-
 def _footer(report: Report) -> str:
-    items = "".join(f"<li>{escape(line)}</li>" for line in report.assumptions)
-    return f"<h2>Assumptions</h2><footer><ul>{items}</ul></footer>"
+    return (
+        "<footer>"
+        f"<span>{escape(report.operator)}</span>"
+        '<a href="https://github.com/Robespierre17/ground-station-scheduler">Source</a>'
+        '<a href="https://robespierre17.github.io/">More demos</a>'
+        "</footer>"
+    )

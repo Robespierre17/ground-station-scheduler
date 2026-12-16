@@ -115,7 +115,7 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     assert "$128,239" in html
     assert "Command cadence" in html
     assert "Passes deferred, not saved" in html
-    assert "left aboard" in html
+    assert "less aboard" in html
     assert "End fill" in html
     assert "latency budget" in html
     assert "Not a booking service" in html

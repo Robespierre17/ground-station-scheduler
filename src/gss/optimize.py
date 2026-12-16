@@ -31,6 +31,7 @@ from gss.models import (
     MissedCollect,
     Offer,
     Outage,
+    PassWindow,
     Plan,
     PlanScore,
     Report,
@@ -124,6 +125,7 @@ def _assemble(
     )
     scores = [score_plan(catalog, plan, collect_duty=collect_duty) for plan in plans]
     recommended = next(plan for plan in plans if plan.key == "recommended")
+    booked_plan = next(plan for plan in plans if plan.key == "booked")
     booked_score = next(item for item in scores if item.key == "booked")
     rec_score = next(item for item in scores if item.key == "recommended")
     decisions = [item.text for item in recommended.decisions]
@@ -150,6 +152,7 @@ def _assemble(
         pair_test_unbought=_pair_test_unbought(catalog.offers, recommended.offers),
         pair_test_note=_pair_test_note(catalog.offers, recommended.offers),
         aws_only_note=_aws_note(catalog, collect_duty),
+        windows=_pass_windows(booked_plan, recommended),
     )
 
 
@@ -597,6 +600,20 @@ def _fleet_latency(catalog: Catalog, plan: list[Offer], collect_duty: float) -> 
     if denominator <= 0:
         return 0.0
     return numerator / denominator
+
+
+def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
+    """Booked contacts, flagged when the recommendation still buys them."""
+    kept = {_root(offer.id) for offer in recommended.offers}
+    return [
+        PassWindow(
+            site_name=offer.site_name,
+            band=offer.band,
+            aos=offer.aos,
+            kept=offer.id in kept or _root(offer.id) in kept,
+        )
+        for offer in booked.offers
+    ]
 
 
 def _pair_test_unbought(booked: tuple[Offer, ...], recommended: tuple[Offer, ...]) -> int:
