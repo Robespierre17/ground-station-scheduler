@@ -50,6 +50,16 @@ class Chunk:
     collect: Collect | None
 
 
+@dataclass(frozen=True)
+class MissedProduct:
+    """A collect whose deadline fell inside the week and was not met."""
+
+    customer_id: str
+    collected_at: datetime
+    deadline: datetime
+    delivered_at: datetime | None
+
+
 @dataclass
 class SatSim:
     """One spacecraft after a plan."""
@@ -63,6 +73,9 @@ class SatSim:
     latency_denominator: float
     ontime_numerator: float
     ontime_denominator: float
+    pending_count: int = 0
+    missed_count: int = 0
+    misses: tuple[MissedProduct, ...] = ()
 
     @property
     def latency_seconds(self) -> float:
@@ -351,16 +364,39 @@ def simulate_satellite(
     lat_den = 0.0
     on_num = 0.0
     on_den = 0.0
+    pending = 0
+    missed = 0
+    misses: list[MissedProduct] = []
     for product in products:
         weight = product.value * product.nbytes
+        finished = product.delivered_at
+        delivered_ok = finished is not None and product.lost <= 1.0
+        # A deadline after the week cannot be missed yet. Those products are pending.
+        if product.deadline > stop and finished is None and product.lost <= 1.0:
+            pending += 1
+            continue
         on_den += weight
         lat_den += weight
-        if product.delivered_at is not None and product.lost <= 1.0:
-            latency = max(0.0, (product.delivered_at - product.end).total_seconds())
-            if product.delivered_at <= product.deadline:
+        late = True
+        if delivered_ok and finished is not None:
+            latency = max(0.0, (finished - product.end).total_seconds())
+            if finished <= product.deadline:
                 on_num += weight
+                late = False
+            else:
+                missed += 1
         else:
             latency = max(0.0, (stop - product.end).total_seconds())
+            missed += 1
+        if late:
+            misses.append(
+                MissedProduct(
+                    customer_id=product.customer_id,
+                    collected_at=product.end,
+                    deadline=product.deadline,
+                    delivered_at=finished,
+                )
+            )
         lat_num += weight * latency
     return SatSim(
         delivered_bytes=state.delivered,
@@ -372,4 +408,7 @@ def simulate_satellite(
         latency_denominator=lat_den,
         ontime_numerator=on_num,
         ontime_denominator=on_den,
+        pending_count=pending,
+        missed_count=missed,
+        misses=tuple(misses),
     )

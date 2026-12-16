@@ -33,10 +33,23 @@ def test_summary_plan_and_assumptions(tmp_path: Path) -> None:
     assert assumptions.exit_code == 0
     assert "Punta Arenas" in assumptions.stdout
     assert "1.06 GB" in assumptions.stdout
+    assert "backlog target" in assumptions.stdout
+    assert "replaces the 10% slack" in assumptions.stdout
 
     version = runner.invoke(app, ["--version"])
     assert version.exit_code == 0
     assert version.stdout.strip() == "1.0.0"
+
+
+def test_two_day_fixture_plans(tmp_path: Path) -> None:
+    html = tmp_path / "two-day.html"
+    result = runner.invoke(
+        app,
+        ["plan", "fixtures/helios-two-day.json", "--html", str(html)],
+    )
+    assert result.exit_code == 0, result.stdout + result.stderr
+    assert html.is_file()
+    assert "Recommended vs booked" in result.stdout
 
 
 def test_missing_file_fails() -> None:

@@ -9,7 +9,7 @@ from typing import NoReturn
 import typer
 from gsda.errors import GsdaError
 
-from gss.assumptions import assumption_lines
+from gss.assumptions import BACKLOG_TARGET_FRACTION, LATENCY_SLACK_FRACTION, assumption_lines
 from gss.catalog import load_catalog
 from gss.formatutil import gb, hours, minutes_label, money, percent
 from gss.models import PlanScore, Report
@@ -53,9 +53,24 @@ def summary_command(
         "--collect-duty",
         help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
     ),
+    max_latency_hours: float | None = typer.Option(
+        None,
+        "--max-latency-hours",
+        help="Latency budget in hours. Replaces the slack. Not an extra guard.",
+    ),
+    backlog_target: float = typer.Option(
+        BACKLOG_TARGET_FRACTION,
+        "--backlog-target",
+        help="Recorder fill the week may end at, as a fraction of capacity.",
+    ),
+    latency_slack: float = typer.Option(
+        LATENCY_SLACK_FRACTION,
+        "--latency-slack",
+        help="How far latency may stretch when no hour budget is set.",
+    ),
 ) -> None:
     """Print the recommended plan against what was booked."""
-    _print(_load(source, collect_duty))
+    _print(_load(source, collect_duty, max_latency_hours, backlog_target, latency_slack))
 
 
 @app.command("plan")
@@ -71,9 +86,24 @@ def plan_command(
         "--collect-duty",
         help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
     ),
+    max_latency_hours: float | None = typer.Option(
+        None,
+        "--max-latency-hours",
+        help="Latency budget in hours. Replaces the slack. Not an extra guard.",
+    ),
+    backlog_target: float = typer.Option(
+        BACKLOG_TARGET_FRACTION,
+        "--backlog-target",
+        help="Recorder fill the week may end at, as a fraction of capacity.",
+    ),
+    latency_slack: float = typer.Option(
+        LATENCY_SLACK_FRACTION,
+        "--latency-slack",
+        help="How far latency may stretch when no hour budget is set.",
+    ),
 ) -> None:
     """Write the comparison page and the headline numbers."""
-    report = _load(source, collect_duty)
+    report = _load(source, collect_duty, max_latency_hours, backlog_target, latency_slack)
     if html is not None:
         html.write_text(render_page(report), encoding="utf-8")
         typer.echo(f"wrote {html}")
@@ -84,9 +114,20 @@ def plan_command(
 
 
 @app.command("assumptions")
-def assumptions_command() -> None:
+def assumptions_command(
+    backlog_target: float = typer.Option(
+        BACKLOG_TARGET_FRACTION,
+        "--backlog-target",
+        help="Recorder fill the week may end at, as a fraction of capacity.",
+    ),
+    latency_slack: float = typer.Option(
+        LATENCY_SLACK_FRACTION,
+        "--latency-slack",
+        help="How far latency may stretch when no hour budget is set.",
+    ),
+) -> None:
     """Print the model behind the plan."""
-    for line in assumption_lines():
+    for line in assumption_lines(backlog_target=backlog_target, latency_slack=latency_slack):
         typer.echo(line)
         typer.echo()
 
@@ -115,6 +156,17 @@ def _print(report: Report) -> None:
         f"{percent(recommended.ontime_fraction)}"
     )
     typer.echo(
+        f"  Missed / pending    {booked.missed_count}/{booked.pending_count} -> "
+        f"{recommended.missed_count}/{recommended.pending_count}"
+    )
+    for sat in recommended.ends:
+        booked_sat = next(item for item in booked.ends if item.name == sat.name)
+        typer.echo(
+            f"  {sat.name} end/peak  "
+            f"{gb(booked_sat.end_bytes)}/{gb(booked_sat.peak_bytes)} -> "
+            f"{gb(sat.end_bytes)}/{gb(sat.peak_bytes)}"
+        )
+    typer.echo(
         f"  With hindsight      {gb(booked.realized_bytes)} -> {gb(recommended.realized_bytes)}"
     )
     typer.echo()
@@ -140,14 +192,32 @@ def _plan(report: Report, key: str) -> PlanScore:
     _fail(f"missing plan {key}")
 
 
-def _load(source: Path | None, collect_duty: float = 1.0) -> Report:
+def _load(
+    source: Path | None,
+    collect_duty: float = 1.0,
+    max_latency_hours: float | None = None,
+    backlog_target: float = BACKLOG_TARGET_FRACTION,
+    latency_slack: float = LATENCY_SLACK_FRACTION,
+) -> Report:
     if source is not None and not source.is_file():
         _fail(f"not a file: {source}")
     if collect_duty <= 0:
         _fail("collect duty must be > 0")
+    if max_latency_hours is not None and max_latency_hours <= 0:
+        _fail("max latency must be > 0")
+    if not 0 < backlog_target <= 1:
+        _fail("backlog target must be greater than 0 and at most 1")
+    if latency_slack < 0:
+        _fail("latency slack must be >= 0")
     try:
         catalog = load_catalog(source)
-        return build_report(catalog, collect_duty=collect_duty)
+        return build_report(
+            catalog,
+            collect_duty=collect_duty,
+            max_latency_hours=max_latency_hours,
+            backlog_target=backlog_target,
+            latency_slack=latency_slack,
+        )
     except (GsdaError, OSError, ValueError) as exc:
         _fail(str(exc))
 

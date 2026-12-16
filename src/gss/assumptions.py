@@ -52,6 +52,13 @@ PRIOR_DEADLINE_S = 72 * 3600.0
 
 # Drop passes only while the recorder stays under this fraction of capacity.
 RECORDER_MARGIN = 0.90
+# A plan meets demand at or below this fill, not the 45% starting fill.
+# When the booked week already ends higher, that end fill is the target.
+BACKLOG_TARGET_FRACTION = 0.30
+# A drop may stretch value-weighted latency by this fraction, and no more.
+# A --max-latency-hours budget replaces it.
+LATENCY_SLACK_FRACTION = 0.10
+LATENCY_SLACK = 1.0 + LATENCY_SLACK_FRACTION
 
 # Published by satellite-incident-replay. This tool does not recompute it.
 ACTUALLY_MISSING_BYTES = 1.06e9
@@ -114,7 +121,11 @@ def collects(
     return rows
 
 
-def assumption_lines() -> list[str]:
+def assumption_lines(
+    *,
+    backlog_target: float = BACKLOG_TARGET_FRACTION,
+    latency_slack: float = LATENCY_SLACK_FRACTION,
+) -> list[str]:
     """Sentences printed by ``gss assumptions`` and copied into the page footer."""
     customers = ", ".join(
         f"{name} value {value:.0f} deadline {deadline / 3600:.0f} h"
@@ -186,18 +197,27 @@ def assumption_lines() -> list[str]:
             f"{REMAINDER_MIN_S:.0f} s would remain."
         ),
         (
-            "The demand is the week's collects. A plan meets it when nothing overflows "
-            "the recorder and the fill at the end of the week is no higher than the "
-            f"starting fill. Passes are dropped only while that stays true, the peak "
-            f"stays under {RECORDER_MARGIN:.0%} of capacity, and on-time value does "
-            "not fall. On-time is value-weighted. Customers rotate with the orbit "
+            "The demand is the week's collects. A plan meets demand when the recorder "
+            "ends the week at or below "
+            f"{backlog_target:.0%}, the operator's backlog target, not the "
+            "starting fill. Nothing may overflow. When the booked week already ends "
+            "above that, the target for that spacecraft is the booked end fill. "
+            "Passes are dropped only while the end fill stays at or below the target, "
+            f"the peak stays under {RECORDER_MARGIN:.0%} of capacity, the missed count "
+            f"does not rise, and value-weighted latency stays within {latency_slack:.0%}. "
+            "On-time is value-weighted. Customers rotate with the orbit "
             f"index: {customers}. Latency runs from the end of the collect to the "
             "playback that finishes it. Playback is earliest-deadline, not oldest-first. "
             f"The {INITIAL_FILL_FRACTION:.0%} initial fill is the replay's prior-orbit "
             f"backlog, kept so this repo does not invent a different recorder. It has a "
             f"{PRIOR_DEADLINE_S / 3600:.0f} h deadline, the fleet simulator's prior product, "
-            "so it does not jump ahead of a customer collect. The fleet simulator's "
-            "on-time compares oldest-first with value-first. This on-time is neither."
+            "so it does not jump ahead of a customer collect. "
+            "This repo plays back earliest-deadline-first; the fleet simulator compares "
+            "oldest-first with value-first. The three are not interchangeable. "
+            "A product whose deadline is after the week, and that is still aboard, is "
+            "pending. It is not counted as missed. "
+            f"--max-latency-hours replaces the {latency_slack:.0%} slack; "
+            "it is a budget, not an extra guard."
         ),
         (
             "S-band and X-band in this fixture are separate bookings. All 109 S-band "
@@ -221,8 +241,8 @@ def assumption_lines() -> list[str]:
             "One invoice keeps a single commercial provider on each visibility and "
             "still buys every pass, including the Troll conflict. S-band cadence keeps "
             "every X-band contact and thins only command passes. The recommendation "
-            "does all three, moves the conflict onto the free dish, and leaves short "
-            "passes unbought while the recorder still ends at or below its start. "
+            "does all three, moves the conflict onto the free dish, and leaves a pass "
+            "unbought only while the recorder still ends at or below the backlog target. "
             "AWS alone is a footnote: this timeline has no AWS polar site. "
             "The search is greedy. It is not a claim of a global optimum. "
             "A collect duty below 1 scales the imaging volume and is a second scenario, "

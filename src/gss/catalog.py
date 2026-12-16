@@ -183,7 +183,7 @@ def _offer(contact: Contact, antenna: Antenna, satellite_name: str) -> Offer | N
         usd_per_min=priced.usd_per_min,
         byte_rate=(fraction * rate / 8.0) if payload else 0.0,
         status=contact.status.value,
-        below_booking_minimum=below,
+        below_pair_test=below,
         received_bytes=received,
     )
 
