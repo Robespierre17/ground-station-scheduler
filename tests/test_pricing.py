@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from gss.formatutil import money
 from gss.pricing import is_payload, quote_contact
 
 
@@ -35,6 +36,15 @@ def test_ksat_bills_fractional_minutes_with_a_one_minute_floor() -> None:
 def test_negative_duration_is_rejected() -> None:
     with pytest.raises(ValueError, match="duration"):
         quote_contact("ksat", True, -1)
+
+
+def test_half_dollar_rounds_the_same_on_every_python() -> None:
+    """857.50 is the one-invoice gap. It must print $858, not $857."""
+    assert money(857.5) == "$858"
+    assert money(857.499999999) == "$858"
+    assert money(857.500000001) == "$858"
+    assert money(2.93) == "$2.93"
+    assert money(128_238.6) == "$128,239"
 
 
 def test_payload_floor() -> None:

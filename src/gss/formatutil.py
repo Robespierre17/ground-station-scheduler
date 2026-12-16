@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
+
 
 def gb(nbytes: float) -> str:
     """Decimal gigabytes, two places."""
     return f"{nbytes / 1e9:.2f} GB"
 
 
+def _cents(amount: float) -> Decimal:
+    """Nearest cent, half up.
+
+    ``round`` is banker's rounding, and a sum that lands on ``x.5`` can be a
+    hair under or over that boundary on another CPython. Formatting to a fixed
+    number of places first makes $857.50 stay $858 on 3.11, 3.12, and 3.13.
+    """
+    return Decimal(f"{amount:.6f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def money(usd: float) -> str:
     """Dollars. Whole dollars from $100 up, otherwise cents."""
     sign = "-" if usd < 0 else ""
-    amount = abs(usd)
-    if amount >= 100:
-        return f"{sign}${round(amount):,.0f}"
-    return f"{sign}${amount:,.2f}"
+    cents = _cents(abs(usd))
+    if cents >= 100:
+        whole = int(cents.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return f"{sign}${whole:,}"
+    return f"{sign}${cents:,.2f}"
 
 
 def hours(seconds: float) -> str:

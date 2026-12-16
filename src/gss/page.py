@@ -47,8 +47,10 @@ def render_page(report: Report) -> str:
         [
             _header(report, title),
             _tiles(report),
+            _breakdown(report),
             _chart(report),
             _plans(report),
+            _duty(report),
             _notes(report),
             _footer(report),
         ]
@@ -91,15 +93,22 @@ def _by_key(report: Report, key: str) -> PlanScore:
 def _tiles(report: Report) -> str:
     booked = _by_key(report, "booked")
     recommended = _by_key(report, "recommended")
-    saved = booked.cost_usd - recommended.cost_usd
     tiles = [
         (
             money(recommended.cost_usd),
-            f"recommended, from {money(booked.cost_usd)}. Saved {money(saved)}",
+            f"recommended, booked {money(booked.cost_usd)}. The gap is itemized below.",
         ),
         (
             gb(recommended.delivered_bytes),
-            f"expected payload, booked {gb(booked.delivered_bytes)}",
+            f"expected payload, booked {gb(booked.delivered_bytes)}. Unbought bytes stay aboard.",
+        ),
+        (
+            percent(recommended.ontime_fraction),
+            f"on time, earliest-deadline, from {percent(booked.ontime_fraction)}",
+        ),
+        (
+            hours(recommended.latency_seconds),
+            f"value-weighted latency, from {hours(booked.latency_seconds)}",
         ),
         (
             minutes_label(recommended.conflict_seconds),
@@ -109,14 +118,6 @@ def _tiles(report: Report) -> str:
             str(recommended.paid_twice),
             f"passes paid twice, from {booked.paid_twice}",
         ),
-        (
-            str(recommended.outage_overlaps),
-            f"passes on maintenance, from {booked.outage_overlaps}",
-        ),
-        (
-            hours(recommended.latency_seconds),
-            f"value-weighted latency, from {hours(booked.latency_seconds)}",
-        ),
     ]
     rows = "".join(
         f"<div class='tile'><b>{escape(value)}</b><span>{escape(caption)}</span></div>"
@@ -125,35 +126,67 @@ def _tiles(report: Report) -> str:
     return f"<section class='tiles'>{rows}</section>"
 
 
+def _printed_delta(report: Report, plan: PlanScore, booked: PlanScore) -> float:
+    """Dollar gap to print.
+
+    The one-invoice bar uses the itemized invoice line, not a second
+    subtraction. Those two floats sit on a half-dollar and were rounding to
+    $857 on one Python and $858 on another.
+    """
+    if plan.key == "one-invoice":
+        for item in report.savings:
+            if item.key == "invoice":
+                return item.usd
+    return booked.cost_usd - plan.cost_usd
+
+
 def _chart(report: Report) -> str:
-    shown = [plan for plan in report.plans if plan.key != "aws"]
-    top = max(plan.cost_usd for plan in shown) or 1.0
+    booked = _by_key(report, "booked")
+    shown = [plan for plan in report.plans if plan.key != "booked"]
+    deltas = [max(0.0, _printed_delta(report, plan, booked)) for plan in shown]
+    top = max(deltas) if deltas else 1.0
+    top = top or 1.0
     width = 440
     bar_h = 22
     gap = 8
     height = 16 + len(shown) * (bar_h + gap)
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Cost of each plan">',
+        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Dollars cheaper than booked">',
     ]
     for index, plan in enumerate(shown):
         y = 8 + index * (bar_h + gap)
-        length = max(2.0, (plan.cost_usd / top) * 210)
+        delta = _printed_delta(report, plan, booked)
+        length = max(2.0, (max(delta, 0.0) / top) * 180)
         color = "#1f6b3a" if plan.key == "recommended" else "#1e4d7b"
         parts.append(
             f'<text x="0" y="{y + 15}" font-size="12" fill="#1c1915">{escape(plan.label)}</text>'
         )
         parts.append(
-            f'<rect x="108" y="{y}" width="{length:.1f}" height="{bar_h}" rx="4" fill="{color}"/>'
+            f'<rect x="130" y="{y}" width="{length:.1f}" height="{bar_h}" rx="4" fill="{color}"/>'
         )
         parts.append(
-            f'<text x="{112 + length:.1f}" y="{y + 15}" font-size="12" fill="#1c1915">'
-            f"{escape(money(plan.cost_usd))}</text>"
+            f'<text x="{136 + length:.1f}" y="{y + 15}" font-size="12" fill="#1c1915">'
+            f"-{escape(money(delta))}</text>"
         )
     parts.append("</svg>")
     return (
-        "<figure>" + "".join(parts) + "<figcaption>Cost of the plans that try to cover the week. "
-        "AWS alone is three contacts and is not on this chart.</figcaption></figure>"
+        "<figure>"
+        + "".join(parts)
+        + "<figcaption>Cheaper than the booked week. The S-band bar is a command cadence, "
+        "not a network choice.</figcaption></figure>"
     )
+
+
+def _breakdown(report: Report) -> str:
+    items = "".join(
+        f"<li><b>{escape(item.label)}, {escape(money(item.usd))}</b> {escape(item.detail)}</li>"
+        for item in report.savings
+    )
+    minimum = (
+        f"<p class='note'>The portal offered {report.below_booking_minimum} passes "
+        "under 10° or 120 s. Those are below the booking minimum.</p>"
+    )
+    return f"<h2>Where the money goes</h2><ol class='notes'>{items}</ol>{minimum}"
 
 
 def _plans(report: Report) -> str:
@@ -163,15 +196,33 @@ def _plans(report: Report) -> str:
         demand = ""
         if plan.overflow_bytes > 1e6:
             demand = f" Overflow {gb(plan.overflow_bytes)}."
+        ends = ", ".join(f"{item.name} {gb(item.end_bytes)}" for item in plan.ends)
         items.append(
             f"<li class='{klass}'><b>{escape(plan.label)}</b>"
-            f"<span class='nums'>{escape(money(plan.cost_usd))} · {escape(gb(plan.delivered_bytes))} · "
+            f"<span class='nums'>{escape(money(plan.cost_usd))} · {escape(gb(plan.delivered_bytes))} "
+            f"expected · {escape(gb(plan.realized_bytes))} with hindsight · "
             f"{escape(minutes_label(plan.conflict_seconds))} conflict · "
             f"{plan.paid_twice} paid twice · {plan.passes} passes</span>"
             f"<span>{escape(plan.blurb)} On time {escape(percent(plan.ontime_fraction))}. "
-            f"Left on board {escape(gb(plan.end_bytes))}.{escape(demand)}</span></li>"
+            f"Latency {escape(hours(plan.latency_seconds))}. "
+            f"End fill {escape(ends)}.{escape(demand)}</span></li>"
         )
     return "<h2>Plans</h2><ul class='plans'>" + "".join(items) + "</ul>"
+
+
+def _duty(report: Report) -> str:
+    case = report.duty_case
+    if case is None:
+        return ""
+    return (
+        "<h2>If imaging were lighter</h2>"
+        f"<p class='note'>At {case.duty:.0%} of the 360 s collect, the recommendation buys "
+        f"{case.recommended_passes} passes against {case.booked_passes} booked "
+        f"({case.unbought_passes} unbought), {escape(money(case.recommended_cost_usd))} "
+        f"against {escape(money(case.booked_cost_usd))}, "
+        f"{escape(gb(case.recommended_delivered_bytes))} expected. "
+        "The nominal week is the full collect. This is the spare-pass case.</p>"
+    )
 
 
 def _notes(report: Report) -> str:
@@ -189,7 +240,8 @@ def _notes(report: Report) -> str:
         f"Invoices that are really paid twice: {accounted.commercial_pairs}."
     )
     return (
-        f"<h2>Why these passes</h2><p class='note'>{escape(lead)}</p><ol class='notes'>{items}</ol>"
+        f"<h2>Why these passes</h2><p class='note'>{escape(lead)} "
+        f"{escape(report.aws_only_note)}</p><ol class='notes'>{items}</ol>"
     )
 
 

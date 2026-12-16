@@ -26,33 +26,45 @@ def test_accounted_week_matches_the_other_tools() -> None:
     assert catalog.week_label == "18 Jan - 24 Jan 2027"
 
 
+def _plan(report, key: str):  # type: ignore[no-untyped-def]
+    return next(plan for plan in report.plans if plan.key == key)
+
+
 def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> None:  # type: ignore[no-untyped-def]
-    booked = next(plan for plan in report.plans if plan.key == "booked")
-    recommended = next(plan for plan in report.plans if plan.key == "recommended")
-    cheapest = next(plan for plan in report.plans if plan.key == "cheapest")
-    ksat = next(plan for plan in report.plans if plan.key == "ksat")
-    aws = next(plan for plan in report.plans if plan.key == "aws")
+    booked = _plan(report, "booked")
+    recommended = _plan(report, "recommended")
+    invoice = _plan(report, "one-invoice")
+    cadence = _plan(report, "cadence")
 
     assert report.meets_demand
     assert round(booked.cost_usd) == 128_239
-    assert round(recommended.cost_usd) == 121_817
-    assert recommended.cost_usd < cheapest.cost_usd < booked.cost_usd
-    assert ksat.cost_usd < booked.cost_usd
-    assert aws.delivered_bytes < 50e9
+    assert round(recommended.cost_usd) == 122_328
+    assert round(invoice.cost_usd) == 127_381
+    assert recommended.cost_usd < cadence.cost_usd < booked.cost_usd
+    assert invoice.cost_usd < booked.cost_usd
 
     assert booked.conflict_seconds == 482
     assert recommended.conflict_seconds == 0
-    assert cheapest.conflict_seconds == 482
+    assert invoice.conflict_seconds == 482
     assert booked.paid_twice == 2
     assert recommended.paid_twice == 0
-    assert cheapest.paid_twice == 0
+    assert invoice.paid_twice == 0
     assert booked.outage_overlaps == 1
     assert recommended.outage_overlaps == 0
-
-    # The move puts the overlapped 8.13 GB back on the air. Net payload is lower
-    # because short passes and the inset AWS windows are not bought in full.
-    assert recommended.delivered_bytes > booked.delivered_bytes - 50e9
     assert recommended.delivered_bytes < booked.delivered_bytes
+    assert recommended.ontime_fraction > 0.9
+    assert booked.ontime_fraction > 0.9
+    assert recommended.realized_bytes < recommended.delivered_bytes - 10e9
+
+    gap = booked.cost_usd - recommended.cost_usd
+    assert sum(item.usd for item in report.savings) == pytest.approx(gap, abs=1.0)
+    cadence_line = next(item for item in report.savings if item.key == "cadence")
+    assert "Not a network win" in cadence_line.detail
+    assert cadence_line.usd > 3000
+    assert report.duty_case is not None
+    assert report.duty_case.unbought_passes > 50
+    assert report.below_booking_minimum > 0
+    assert "no AWS polar site" in report.aws_only_note
 
 
 def test_decisions_name_the_tradeoffs(report) -> None:  # type: ignore[no-untyped-def]
@@ -64,16 +76,28 @@ def test_decisions_name_the_tradeoffs(report) -> None:  # type: ignore[no-untype
     assert "published" in text
     assert "04:00Z" in text
     assert "S-band keeps" in text
-    assert "1.06 GB" in render_page(report)
-    assert "25.33 GB" in render_page(report)
+    page = render_page(report)
+    assert "1.06 GB" in page
+    assert "25.33 GB" in page
+    assert "earliest-deadline" in page
 
 
 def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-def]
     html = render_page(report)
     assert "viewport" in html
     assert "Recommended" in html
-    assert "$121,817" in html
+    assert "$122,328" in html
     assert "$128,239" in html
+    assert "Command cadence" in html
+    assert "stay on the recorder" in html or "stay aboard" in html
     assert "Not a booking service" in html
     checked = Path("examples/helios-schedule.html").read_text(encoding="utf-8")
     assert checked == html
+
+
+def test_a_shorter_canonical_file_schedules() -> None:
+    catalog = load_catalog(Path("fixtures/helios-two-day.json"))
+    assert 0 < len(catalog.offers) < 200
+    report = build_report(catalog, alternate_duty=None)
+    assert _plan(report, "recommended").cost_usd > 0
+    assert _plan(report, "one-invoice").paid_twice == 0

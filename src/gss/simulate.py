@@ -17,6 +17,7 @@ from gss.assumptions import (
     INITIAL_FILL_FRACTION,
     MIN_BOOKING_DURATION_S,
     MIN_BOOKING_ELEVATION_DEG,
+    PRIOR_DEADLINE_S,
     SSR_CAPACITY_BYTES,
     collects,
 )
@@ -200,18 +201,32 @@ def audible_spans(
     return spans
 
 
-def _segments(offer: Offer, plan: tuple[Offer, ...] | list[Offer]) -> list[_Segment]:
-    if not offer.payload or offer.byte_rate <= 0:
+def _segments(
+    offer: Offer, plan: tuple[Offer, ...] | list[Offer], *, realized: bool
+) -> list[_Segment]:
+    rate = offer.playback_rate(realized=realized)
+    if not offer.payload or rate <= 0:
         return []
-    return [
-        _Segment(start, end, offer.byte_rate)
-        for start, end in audible_spans(offer, plan)
-        if end > start
-    ]
+    return [_Segment(start, end, rate) for start, end in audible_spans(offer, plan) if end > start]
+
+
+def _earliest(state: _State) -> Chunk | None:
+    """The chunk whose deadline comes first. The backlog does not jump the queue."""
+    best: Chunk | None = None
+    best_at: datetime | None = None
+    for chunk in state.chunks:
+        if chunk.remaining <= _EPS:
+            continue
+        when = chunk.collect.deadline if chunk.collect is not None else state.prior_deadline
+        if best_at is None or when < best_at:
+            best = chunk
+            best_at = when
+    return best
 
 
 @dataclass
 class _State:
+    prior_deadline: datetime
     chunks: deque[Chunk] = field(default_factory=deque)
     imaging: Collect | None = None
     active: list[_Segment] = field(default_factory=list)
@@ -232,7 +247,7 @@ def _advance(state: _State, moment: datetime, cap: float) -> None:
     state.prev = moment
     if dt <= 0:
         return
-    write = _WRITE if state.imaging is not None else 0.0
+    write = state.imaging.nbytes / COLLECT_SECONDS if state.imaging is not None else 0.0
     read = max((segment.rate for segment in state.active), default=0.0)
     fill, delivered, overflow = integrate(state.fill(), write, read, dt, cap)
     produced = write * dt
@@ -252,13 +267,15 @@ def _advance(state: _State, moment: datetime, cap: float) -> None:
             state.chunks.pop()
     left = delivered
     while left > _EPS and state.chunks:
-        chunk = state.chunks[0]
-        cut = min(left, chunk.remaining)
-        chunk.remaining -= cut
+        chosen = _earliest(state)
+        if chosen is None:
+            break
+        cut = min(left, chosen.remaining)
+        chosen.remaining -= cut
         left -= cut
-        if chunk.remaining <= _EPS:
-            finished = state.chunks.popleft()
-            collect = finished.collect
+        if chosen.remaining <= _EPS:
+            state.chunks.remove(chosen)
+            collect = chosen.collect
             if collect is not None and collect.lost <= 1.0 and collect.delivered_at is None:
                 collect.delivered_at = moment
     state.delivered += delivered
@@ -275,12 +292,15 @@ def simulate_satellite(
     plan: tuple[Offer, ...] | list[Offer],
     start: datetime,
     stop: datetime,
+    *,
+    collect_duty: float = 1.0,
+    realized: bool = False,
 ) -> SatSim:
     """Play ``satellite_offers`` from ``start`` to ``stop``. ``plan`` mutes overlaps."""
     rows = collects(satellite_name, start, stop)
     products = [
         Collect(
-            nbytes=_WRITE * COLLECT_SECONDS,
+            nbytes=_WRITE * COLLECT_SECONDS * collect_duty,
             end=end,
             deadline=end + timedelta(seconds=deadline_s),
             value=value,
@@ -297,7 +317,7 @@ def simulate_satellite(
     for offer in satellite_offers:
         if offer.satellite_name != satellite_name:
             continue
-        segments.extend(_segments(offer, plan))
+        segments.extend(_segments(offer, plan, realized=realized))
 
     events: list[tuple[datetime, int, str, object]] = [
         (start, 0, "mark", None),
@@ -311,7 +331,12 @@ def simulate_satellite(
         events.append((segment.end, 2, "p1", segment))
     events.sort(key=lambda item: (item[0], item[1]))
 
-    state = _State(chunks=deque([Chunk(_INIT, None)]), peak=_INIT, prev=start)
+    state = _State(
+        prior_deadline=start + timedelta(seconds=PRIOR_DEADLINE_S),
+        chunks=deque([Chunk(_INIT, None)]),
+        peak=_INIT,
+        prev=start,
+    )
     for moment, _order, kind, payload in events:
         _advance(state, moment, _CAP)
         if kind == "c0" and isinstance(payload, Collect):

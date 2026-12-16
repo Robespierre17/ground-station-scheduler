@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from gss.assumptions import MIN_BOOKING_DURATION_S, MIN_BOOKING_ELEVATION_DEG
 from gss.pricing import Quote, quote_contact
 
 
@@ -36,10 +37,20 @@ class Offer:
     usd_per_min: float
     byte_rate: float
     status: str
+    below_booking_minimum: bool = False
+    received_bytes: float | None = None
 
     @property
     def duration_s(self) -> float:
         return max(0.0, (self.los - self.aos).total_seconds())
+
+    def playback_rate(self, *, realized: bool) -> float:
+        """Bytes per second. Realized uses the file's volume once the pass has run."""
+        if realized and self.received_bytes is not None:
+            if self.duration_s <= 0:
+                return 0.0
+            return max(0.0, self.received_bytes) / self.duration_s
+        return self.byte_rate
 
     @property
     def expected_bytes(self) -> float:
@@ -55,6 +66,10 @@ class Offer:
         """Same contact, a shorter window, price and bytes recomputed."""
         duration = max(0.0, (los - aos).total_seconds())
         priced: Quote = quote_contact(self.provider, self.payload, duration)
+        received = self.received_bytes
+        if received is not None and self.duration_s > 0:
+            received = received * duration / self.duration_s
+        below = duration < MIN_BOOKING_DURATION_S or self.elevation_deg < MIN_BOOKING_ELEVATION_DEG
         return replace(
             self,
             id=new_id or self.id,
@@ -63,6 +78,8 @@ class Offer:
             price_usd=priced.usd,
             price_basis=priced.basis,
             usd_per_min=priced.usd_per_min,
+            received_bytes=received,
+            below_booking_minimum=below,
         )
 
     def on_antenna(
@@ -115,6 +132,15 @@ class Plan:
     decisions: tuple[Decision, ...] = ()
 
 
+class SatEnd(BaseModel):
+    """Recorder fill for one spacecraft at the end of the week."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    end_bytes: float
+
+
 class PlanScore(BaseModel):
     """How one plan scores under the same recorder model."""
 
@@ -136,6 +162,33 @@ class PlanScore(BaseModel):
     ttc_passes: int
     peak_bytes: float
     end_bytes: float
+    realized_bytes: float
+    ends: list[SatEnd]
+
+
+class Saving(BaseModel):
+    """One piece of the booked-minus-recommended gap."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label: str
+    usd: float
+    detail: str
+
+
+class DutyCase(BaseModel):
+    """A second imaging duty, so the planner has spare passes to refuse."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    duty: float
+    booked_cost_usd: float
+    recommended_cost_usd: float
+    booked_passes: int
+    recommended_passes: int
+    unbought_passes: int
+    recommended_delivered_bytes: float
 
 
 class Accounted(BaseModel):
@@ -164,3 +217,7 @@ class Report(BaseModel):
     accounted: Accounted
     assumptions: list[str]
     meets_demand: bool
+    savings: list[Saving]
+    below_booking_minimum: int
+    aws_only_note: str
+    duty_case: DutyCase | None = None

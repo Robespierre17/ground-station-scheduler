@@ -17,6 +17,8 @@ def test_summary_plan_and_assumptions(tmp_path: Path) -> None:
     assert "Recommended vs booked" in summary.stdout
     assert "8 minutes -> 0 minutes" in summary.stdout
     assert "2 -> 0" in summary.stdout
+    assert "Command cadence" in summary.stdout
+    assert "Not a network win" in summary.stdout
 
     html = tmp_path / "plan.html"
     document = tmp_path / "plan.json"

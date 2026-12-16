@@ -19,7 +19,18 @@ from gss.assumptions import (
 )
 from gss.catalog import Antenna, Catalog, hits_outage
 from gss.formatutil import gb, money
-from gss.models import Accounted, Decision, Offer, Outage, Plan, PlanScore, Report
+from gss.models import (
+    Accounted,
+    Decision,
+    DutyCase,
+    Offer,
+    Outage,
+    Plan,
+    PlanScore,
+    Report,
+    SatEnd,
+    Saving,
+)
 from gss.simulate import (
     SatSim,
     keeps_dish,
@@ -33,11 +44,45 @@ _INIT = INITIAL_FILL_FRACTION * SSR_CAPACITY_BYTES
 _KIND_ORDER = {"swap": 0, "move": 1, "outage": 2, "drop": 3, "keep": 4, "ttc": 5}
 
 
-def build_report(catalog: Catalog) -> Report:
-    """Recommended plan against booked, cheapest-only, and one network at a time."""
-    plans = build_plans(catalog)
-    scores = [score_plan(catalog, plan) for plan in plans]
+def build_report(
+    catalog: Catalog,
+    *,
+    collect_duty: float = 1.0,
+    alternate_duty: float | None = 0.6,
+) -> Report:
+    """Recommended plan, the isolating baselines, and an optional lower duty."""
+    if collect_duty <= 0:
+        raise ValueError("collect duty must be > 0")
+    report = _assemble(catalog, collect_duty)
+    if alternate_duty is not None and alternate_duty != collect_duty and collect_duty == 1.0:
+        other = _assemble(catalog, alternate_duty)
+        booked = _score(other, "booked")
+        recommended = _score(other, "recommended")
+        report.duty_case = DutyCase(
+            duty=alternate_duty,
+            booked_cost_usd=booked.cost_usd,
+            recommended_cost_usd=recommended.cost_usd,
+            booked_passes=booked.passes,
+            recommended_passes=recommended.passes,
+            unbought_passes=booked.passes - recommended.passes,
+            recommended_delivered_bytes=recommended.delivered_bytes,
+        )
+    return report
+
+
+def _score(report: Report, key: str) -> PlanScore:
+    for plan in report.plans:
+        if plan.key == key:
+            return plan
+    raise KeyError(key)
+
+
+def _assemble(catalog: Catalog, collect_duty: float) -> Report:
+    plans = build_plans(catalog, collect_duty=collect_duty)
+    scores = [score_plan(catalog, plan, collect_duty=collect_duty) for plan in plans]
     recommended = next(plan for plan in plans if plan.key == "recommended")
+    booked_score = next(item for item in scores if item.key == "booked")
+    rec_score = next(item for item in scores if item.key == "recommended")
     return Report(
         operator=catalog.operator,
         week_label=catalog.week_label,
@@ -52,43 +97,44 @@ def build_report(catalog: Catalog) -> Report:
             actually_missing_bytes=ACTUALLY_MISSING_BYTES,
         ),
         assumptions=assumption_lines(),
-        meets_demand=_fleet_meets(catalog, recommended),
+        meets_demand=_fleet_meets(catalog, recommended, collect_duty),
+        savings=_savings(catalog.offers, recommended.offers, booked_score, rec_score),
+        below_booking_minimum=sum(1 for offer in catalog.offers if offer.below_booking_minimum),
+        aws_only_note=_aws_note(catalog, collect_duty),
     )
 
 
-def build_plans(catalog: Catalog) -> list[Plan]:
-    """The five plans the page compares. Recommended is first."""
-    recommended = _recommend(catalog)
+def build_plans(catalog: Catalog, *, collect_duty: float = 1.0) -> list[Plan]:
+    """Recommended plan plus baselines that each change one decision."""
+    recommended = _recommend(catalog, collect_duty)
     booked = Plan(
         key="booked",
         label="Booked",
-        blurb="Every commercial contact on the portals, including both invoices on a shared visibility.",
+        blurb="Every commercial contact on the portals, including both invoices and every S-band pass.",
         offers=catalog.offers,
     )
-    cheapest = Plan(
-        key="cheapest",
-        label="Cheapest only",
-        blurb="The lower invoice on every visibility. Near-mask passes and the Troll conflict stay.",
-        offers=_cheapest(catalog.offers),
+    payload = [offer for offer in catalog.offers if offer.payload]
+    winners, _notes = _one_invoice(payload)
+    one_invoice = Plan(
+        key="one-invoice",
+        label="One invoice",
+        blurb="One commercial invoice per visibility. Every pass stays, including the Troll conflict.",
+        offers=_sorted((*winners, *(offer for offer in catalog.offers if not offer.payload))),
     )
-    ksat = Plan(
-        key="ksat",
-        label="KSAT only",
-        blurb="Every KSAT contact. The AWS Punta Arenas offers are not used.",
-        offers=tuple(offer for offer in catalog.offers if offer.provider == "ksat"),
+    ttc, _ttc_notes = _select_ttc(list(catalog.offers), catalog)
+    cadence = Plan(
+        key="cadence",
+        label="S-band cadence",
+        blurb="Every X-band contact. S-band thinned to one contact per satellite per 6 h.",
+        offers=_sorted((*ttc, *(offer for offer in catalog.offers if offer.band != "S"))),
     )
-    aws = Plan(
-        key="aws",
-        label="AWS only",
-        blurb="The AWS Punta Arenas contacts in the file. No polar station is on this network here.",
-        offers=tuple(offer for offer in catalog.offers if offer.provider == "aws-ground-station"),
-    )
-    return [recommended, booked, cheapest, ksat, aws]
+    return [recommended, booked, one_invoice, cadence]
 
 
-def score_plan(catalog: Catalog, plan: Plan) -> PlanScore:
+def score_plan(catalog: Catalog, plan: Plan, *, collect_duty: float = 1.0) -> PlanScore:
     """Cost, delivery, conflicts, and latency for one plan."""
     delivered = 0.0
+    realized = 0.0
     overflow = 0.0
     end = 0.0
     peak = 0.0
@@ -96,10 +142,28 @@ def score_plan(catalog: Catalog, plan: Plan) -> PlanScore:
     lat_den = 0.0
     on_num = 0.0
     on_den = 0.0
+    ends: list[SatEnd] = []
     for name in _names(catalog):
         sat_offers = [offer for offer in plan.offers if offer.satellite_name == name]
-        stats = simulate_satellite(name, sat_offers, plan.offers, catalog.start, catalog.stop)
+        stats = simulate_satellite(
+            name,
+            sat_offers,
+            plan.offers,
+            catalog.start,
+            catalog.stop,
+            collect_duty=collect_duty,
+        )
+        hindsight = simulate_satellite(
+            name,
+            sat_offers,
+            plan.offers,
+            catalog.start,
+            catalog.stop,
+            collect_duty=collect_duty,
+            realized=True,
+        )
         delivered += stats.delivered_bytes
+        realized += hindsight.delivered_bytes
         overflow += stats.overflow_bytes
         end += stats.end_bytes
         peak = max(peak, stats.peak_bytes)
@@ -107,6 +171,7 @@ def score_plan(catalog: Catalog, plan: Plan) -> PlanScore:
         lat_den += stats.latency_denominator
         on_num += stats.ontime_numerator
         on_den += stats.ontime_denominator
+        ends.append(SatEnd(name=name, end_bytes=stats.end_bytes))
     payload = sum(1 for offer in plan.offers if offer.payload)
     ttc = sum(1 for offer in plan.offers if offer.band == "S")
     latency = lat_num / lat_den if lat_den else 0.0
@@ -128,10 +193,12 @@ def score_plan(catalog: Catalog, plan: Plan) -> PlanScore:
         ttc_passes=ttc,
         peak_bytes=peak,
         end_bytes=end,
+        realized_bytes=realized,
+        ends=ends,
     )
 
 
-def _recommend(catalog: Catalog) -> Plan:
+def _recommend(catalog: Catalog, collect_duty: float) -> Plan:
     decisions: list[Decision] = []
     trimmed, trim_notes = _trim_outages(catalog.offers, catalog)
     decisions.extend(trim_notes)
@@ -142,7 +209,7 @@ def _recommend(catalog: Catalog) -> Plan:
     decisions.extend(swap_notes)
     moved, move_notes = _resolve_conflicts(winners, ttc, catalog)
     decisions.extend(move_notes)
-    kept, drop_notes = _drop_spare(moved, ttc, catalog)
+    kept, drop_notes = _drop_spare(moved, ttc, catalog, collect_duty)
     decisions.extend(drop_notes)
     dead = [offer for offer in catalog.offers if offer.band == "X" and not offer.payload]
     if dead:
@@ -161,16 +228,12 @@ def _recommend(catalog: Catalog) -> Plan:
     )
 
 
-def _cheapest(offers: tuple[Offer, ...]) -> tuple[Offer, ...]:
-    grouped: dict[str, list[Offer]] = defaultdict(list)
-    for offer in offers:
-        grouped[offer.group_id].append(offer)
-    chosen = [
-        min(members, key=lambda item: (item.price_usd, item.dollars_per_gb(), item.id))
-        for members in grouped.values()
-    ]
-    chosen.sort(key=lambda item: (item.aos, item.id))
-    return tuple(chosen)
+def _sorted(offers: tuple[Offer, ...] | list[Offer]) -> tuple[Offer, ...]:
+    return tuple(sorted(offers, key=lambda item: (item.aos, item.id)))
+
+
+def _root(offer_id: str) -> str:
+    return offer_id.split(":on:")[0].split(":open")[0]
 
 
 def _trim_outages(
@@ -278,10 +341,15 @@ def _resolve_conflicts(
 ) -> tuple[list[Offer], list[Decision]]:
     selected = [*payload, *ttc]
     notes: list[Decision] = []
-    for _ in range(8):
+    limit = len(selected) + 2
+    steps = 0
+    while True:
         pair = _first_conflict(selected)
         if pair is None:
             break
+        steps += 1
+        if steps > limit:
+            raise RuntimeError("station conflicts did not converge")
         left, right = pair
         lower = right if keeps_dish(left, right) else left
         higher = left if lower is right else right
@@ -310,6 +378,7 @@ def _drop_spare(
     payload: list[Offer],
     ttc: list[Offer],
     catalog: Catalog,
+    collect_duty: float,
 ) -> tuple[list[Offer], list[Decision]]:
     by_sat: dict[str, list[Offer]] = defaultdict(list)
     for offer in payload:
@@ -320,11 +389,11 @@ def _drop_spare(
     for name in sorted(by_sat):
         current = list(by_sat[name])
         others = [offer for offer in payload if offer.satellite_name != name]
-        floor = _sat_stats(name, current, [*current, *others, *ttc], catalog)
+        floor = _sat_stats(name, current, [*current, *others, *ttc], catalog, collect_duty)
         worst = sorted(current, key=lambda item: (-item.dollars_per_gb(), item.aos, item.id))
         for offer in worst:
             trial = [item for item in current if item.id != offer.id]
-            stats = _sat_stats(name, trial, [*trial, *others, *ttc], catalog)
+            stats = _sat_stats(name, trial, [*trial, *others, *ttc], catalog, collect_duty)
             if _still_healthy(stats, floor):
                 current = trial
                 dropped.append(offer)
@@ -339,8 +408,21 @@ def _drop_spare(
     return kept, notes
 
 
-def _sat_stats(name: str, sat_offers: list[Offer], plan: list[Offer], catalog: Catalog) -> SatSim:
-    return simulate_satellite(name, sat_offers, plan, catalog.start, catalog.stop)
+def _sat_stats(
+    name: str,
+    sat_offers: list[Offer],
+    plan: list[Offer],
+    catalog: Catalog,
+    collect_duty: float,
+) -> SatSim:
+    return simulate_satellite(
+        name,
+        sat_offers,
+        plan,
+        catalog.start,
+        catalog.stop,
+        collect_duty=collect_duty,
+    )
 
 
 def _still_healthy(stats: SatSim, floor: SatSim) -> bool:
@@ -352,10 +434,17 @@ def _still_healthy(stats: SatSim, floor: SatSim) -> bool:
     )
 
 
-def _fleet_meets(catalog: Catalog, plan: Plan) -> bool:
+def _fleet_meets(catalog: Catalog, plan: Plan, collect_duty: float) -> bool:
     for name in _names(catalog):
         sat_offers = [offer for offer in plan.offers if offer.satellite_name == name]
-        stats = simulate_satellite(name, sat_offers, plan.offers, catalog.start, catalog.stop)
+        stats = simulate_satellite(
+            name,
+            sat_offers,
+            plan.offers,
+            catalog.start,
+            catalog.stop,
+            collect_duty=collect_duty,
+        )
         if stats.overflow_bytes > 1e6 or stats.end_bytes > _INIT + 1e6:
             return False
     return True
@@ -542,3 +631,109 @@ def _network(offer: Offer) -> str:
     if offer.provider == "ksat":
         return "KSAT"
     return offer.provider
+
+
+def _savings(
+    booked: tuple[Offer, ...],
+    recommended: tuple[Offer, ...],
+    booked_score: PlanScore,
+    recommended_score: PlanScore,
+) -> list[Saving]:
+    """Split booked minus recommended into cadence, shorts, invoices, and trim."""
+    rec_roots = {_root(offer.id) for offer in recommended}
+    rec_by_root = {_root(offer.id): offer for offer in recommended}
+    grouped: dict[str, list[Offer]] = defaultdict(list)
+    for offer in booked:
+        if offer.payload:
+            grouped[offer.group_id].append(offer)
+    rejected: set[str] = set()
+    rejected_usd = 0.0
+    for members in grouped.values():
+        if len({item.provider for item in members}) < 2:
+            continue
+        chosen = min(
+            members, key=lambda item: (item.dollars_per_gb(), -item.expected_bytes, item.id)
+        )
+        for other in members:
+            if other.id == chosen.id:
+                continue
+            rejected.add(other.id)
+            rejected_usd += other.price_usd
+    trim_usd = 0.0
+    trim_n = 0
+    for root, offer in rec_by_root.items():
+        if ":open" not in offer.id:
+            continue
+        original = next(item for item in booked if item.id == root)
+        trim_usd += original.price_usd - offer.price_usd
+        trim_n += 1
+    cadence = [offer for offer in booked if offer.band == "S" and offer.id not in rec_roots]
+    unbought = [
+        offer
+        for offer in booked
+        if offer.payload and offer.id not in rejected and offer.id not in rec_roots
+    ]
+    unbought_usd = sum(offer.price_usd for offer in unbought)
+    unbought_bytes = sum(offer.expected_bytes for offer in unbought)
+    per_gb = unbought_usd / (unbought_bytes / 1e9) if unbought_bytes else 0.0
+    ends = []
+    for sat in recommended_score.ends:
+        booked_end = next(item.end_bytes for item in booked_score.ends if item.name == sat.name)
+        ends.append(f"{sat.name} ends at {gb(sat.end_bytes)} versus {gb(booked_end)} booked")
+    end_text = "; ".join(ends)
+    return [
+        Saving(
+            key="cadence",
+            label="Command cadence",
+            usd=sum(offer.price_usd for offer in cadence),
+            detail=(
+                f"{len(cadence)} S-band contacts not bought. Operator choice. "
+                "This fixture books S and X as separate passes, about 85 min apart, "
+                "so TT&C does not ride the payload contact. Not a network win."
+            ),
+        ),
+        Saving(
+            key="passes",
+            label="Short passes left unbought",
+            usd=unbought_usd,
+            detail=(
+                f"{len(unbought)} passes, {money(unbought_usd)} for {gb(unbought_bytes)} "
+                f"at {money(per_gb)}/GB. Those bytes stay on the recorder ({end_text}). "
+                "They are not lost."
+            ),
+        ),
+        Saving(
+            key="invoice",
+            label="One invoice per visibility",
+            usd=rejected_usd,
+            detail=(
+                "The dearer commercial invoice on each shared visibility. "
+                "AWS Punta Arenas where that gigabyte is cheaper."
+            ),
+        ),
+        Saving(
+            key="trim",
+            label="Maintenance trim",
+            usd=trim_usd,
+            detail=(
+                f"{trim_n} pass shortened so it starts after the SG-42 outage. "
+                "The accounted collision stays the committed plan row."
+            ),
+        ),
+    ]
+
+
+def _aws_note(catalog: Catalog, collect_duty: float) -> str:
+    offers = tuple(offer for offer in catalog.offers if offer.provider == "aws-ground-station")
+    plan = Plan(
+        key="aws",
+        label="AWS only",
+        blurb="",
+        offers=offers,
+    )
+    score = score_plan(catalog, plan, collect_duty=collect_duty)
+    return (
+        f"AWS alone is {score.passes} passes, {money(score.cost_usd)}, "
+        f"{gb(score.delivered_bytes)} expected, {gb(score.overflow_bytes)} overflow. "
+        "This timeline has no AWS polar site."
+    )
