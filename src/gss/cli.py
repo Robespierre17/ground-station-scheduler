@@ -1,0 +1,138 @@
+"""Command line for the cross-network scheduler."""
+
+from __future__ import annotations
+
+from importlib.metadata import version
+from pathlib import Path
+from typing import NoReturn
+
+import typer
+from gsda.errors import GsdaError
+
+from gss.assumptions import assumption_lines
+from gss.catalog import load_catalog
+from gss.formatutil import gb, hours, minutes_label, money, percent
+from gss.models import PlanScore, Report
+from gss.optimize import build_report
+from gss.page import render_page
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Compare ground station networks and recommend a cost-effective week.",
+)
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(version("gss"))
+        raise typer.Exit
+
+
+@app.callback()
+def main(
+    version_flag: bool = typer.Option(
+        False,
+        "--version",
+        callback=_version,
+        is_eager=True,
+        help="Print the package version and exit.",
+    ),
+) -> None:
+    """Compare ground station networks and recommend a cost-effective week."""
+
+
+@app.command("summary")
+def summary_command(
+    source: Path | None = typer.Argument(
+        None,
+        help="Canonical timeline JSON. Defaults to the vendored Helios week.",
+    ),
+) -> None:
+    """Print the recommended plan against what was booked."""
+    _print(_load(source))
+
+
+@app.command("plan")
+def plan_command(
+    source: Path | None = typer.Argument(
+        None,
+        help="Canonical timeline JSON. Defaults to the vendored Helios week.",
+    ),
+    html: Path | None = typer.Option(None, "--html", help="Write the self-contained plan page."),
+    json_out: Path | None = typer.Option(None, "--json", help="Write the plan report as JSON."),
+) -> None:
+    """Write the comparison page and the headline numbers."""
+    report = _load(source)
+    if html is not None:
+        html.write_text(render_page(report), encoding="utf-8")
+        typer.echo(f"wrote {html}")
+    if json_out is not None:
+        json_out.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        typer.echo(f"wrote {json_out}")
+    _print(report)
+
+
+@app.command("assumptions")
+def assumptions_command() -> None:
+    """Print the model behind the plan."""
+    for line in assumption_lines():
+        typer.echo(line)
+        typer.echo()
+
+
+def _print(report: Report) -> None:
+    booked = _plan(report, "booked")
+    recommended = _plan(report, "recommended")
+    typer.echo(f"{report.operator}, {report.week_label}")
+    typer.echo("Recommended vs booked")
+    typer.echo(f"  Cost                {money(booked.cost_usd)} -> {money(recommended.cost_usd)}")
+    typer.echo(
+        f"  Payload delivered   {gb(booked.delivered_bytes)} -> {gb(recommended.delivered_bytes)}"
+    )
+    typer.echo(
+        "  Station conflict    "
+        f"{minutes_label(booked.conflict_seconds)} -> {minutes_label(recommended.conflict_seconds)}"
+    )
+    typer.echo(f"  Paid twice          {booked.paid_twice} -> {recommended.paid_twice}")
+    typer.echo(f"  On maintenance      {booked.outage_overlaps} -> {recommended.outage_overlaps}")
+    typer.echo(
+        "  Value-weighted      "
+        f"{hours(booked.latency_seconds)} -> {hours(recommended.latency_seconds)}"
+    )
+    typer.echo(
+        f"  On time             {percent(booked.ontime_fraction)} -> "
+        f"{percent(recommended.ontime_fraction)}"
+    )
+    typer.echo()
+    for plan in report.plans:
+        typer.echo(
+            f"{plan.label:16}  {money(plan.cost_usd):>10}  {gb(plan.delivered_bytes):>12}  "
+            f"{plan.passes:4} passes"
+        )
+    typer.echo()
+    for note in report.decisions:
+        typer.echo(note)
+        typer.echo()
+
+
+def _plan(report: Report, key: str) -> PlanScore:
+    for plan in report.plans:
+        if plan.key == key:
+            return plan
+    _fail(f"missing plan {key}")
+
+
+def _load(source: Path | None) -> Report:
+    if source is not None and not source.is_file():
+        _fail(f"not a file: {source}")
+    try:
+        catalog = load_catalog(source)
+    except (GsdaError, OSError, ValueError) as exc:
+        _fail(str(exc))
+    return build_report(catalog)
+
+
+def _fail(message: str) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(1)

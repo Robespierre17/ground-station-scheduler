@@ -1,0 +1,43 @@
+"""Quotes for the published AWS rate and the illustrative KSAT contract."""
+
+from __future__ import annotations
+
+import pytest
+
+from gss.pricing import is_payload, quote_contact
+
+
+def test_aws_wideband_rounds_up_to_the_published_minute() -> None:
+    quote = quote_contact("aws-ground-station", True, 553)
+    assert quote.basis == "published"
+    assert quote.usd_per_min == 25
+    assert quote.minutes == 10
+    assert quote.usd == 250
+
+
+def test_aws_exact_minute_is_not_rounded_up_again() -> None:
+    quote = quote_contact("aws-ground-station", True, 60)
+    assert quote.minutes == 1
+    assert quote.usd == 25
+
+
+def test_ksat_bills_fractional_minutes_with_a_one_minute_floor() -> None:
+    short = quote_contact("ksat", True, 14)
+    assert short.basis == "illustrative"
+    assert short.usd == 42
+    long = quote_contact("ksat", True, 588)
+    assert long.usd == pytest.approx(588 / 60 * 42)
+    sband = quote_contact("ksat", False, 600)
+    assert sband.usd_per_min == 8
+    assert sband.usd == pytest.approx(80)
+
+
+def test_negative_duration_is_rejected() -> None:
+    with pytest.raises(ValueError, match="duration"):
+        quote_contact("ksat", True, -1)
+
+
+def test_payload_floor() -> None:
+    assert is_payload("X", 1.0)
+    assert is_payload("S", 1_500_000) is False
+    assert is_payload(None, 10_000_000)

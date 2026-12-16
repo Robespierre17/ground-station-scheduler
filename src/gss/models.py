@@ -1,0 +1,166 @@
+"""Offers, plans, and the JSON report."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from gss.pricing import Quote, quote_contact
+
+
+@dataclass(frozen=True)
+class Offer:
+    """One commercial contact the scheduler may buy."""
+
+    id: str
+    satellite_id: str
+    satellite_name: str
+    provider: str
+    station_id: str
+    station_label: str
+    site_id: str
+    site_name: str
+    antenna: str
+    band: str
+    rate_bps: float
+    elevation_deg: float
+    aos: datetime
+    los: datetime
+    group_id: str
+    payload: bool
+    price_usd: float
+    price_basis: str
+    usd_per_min: float
+    byte_rate: float
+    status: str
+
+    @property
+    def duration_s(self) -> float:
+        return max(0.0, (self.los - self.aos).total_seconds())
+
+    @property
+    def expected_bytes(self) -> float:
+        return self.byte_rate * self.duration_s
+
+    def dollars_per_gb(self) -> float:
+        """Price per expected gigabyte. Empty passes sort last."""
+        if self.expected_bytes <= 0:
+            return 1e18
+        return self.price_usd / (self.expected_bytes / 1e9)
+
+    def with_window(self, aos: datetime, los: datetime, *, new_id: str | None = None) -> Offer:
+        """Same contact, a shorter window, price and bytes recomputed."""
+        duration = max(0.0, (los - aos).total_seconds())
+        priced: Quote = quote_contact(self.provider, self.payload, duration)
+        return replace(
+            self,
+            id=new_id or self.id,
+            aos=aos,
+            los=los,
+            price_usd=priced.usd,
+            price_basis=priced.basis,
+            usd_per_min=priced.usd_per_min,
+        )
+
+    def on_antenna(
+        self,
+        *,
+        station_id: str,
+        station_label: str,
+        antenna: str,
+        new_id: str,
+    ) -> Offer:
+        """Same visibility on a sibling dish. The price does not change."""
+        return replace(
+            self,
+            id=new_id,
+            station_id=station_id,
+            station_label=station_label,
+            antenna=antenna,
+        )
+
+
+@dataclass(frozen=True)
+class Outage:
+    """A published maintenance window on one aperture."""
+
+    id: str
+    station_id: str
+    site_id: str
+    antenna_key: str
+    start: datetime
+    end: datetime
+    reason: str
+
+
+@dataclass(frozen=True)
+class Decision:
+    """One sentence an operator can check."""
+
+    kind: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A named set of offers."""
+
+    key: str
+    label: str
+    blurb: str
+    offers: tuple[Offer, ...]
+    decisions: tuple[Decision, ...] = ()
+
+
+class PlanScore(BaseModel):
+    """How one plan scores under the same recorder model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label: str
+    blurb: str
+    cost_usd: float
+    delivered_bytes: float
+    overflow_bytes: float
+    conflict_seconds: float
+    paid_twice: int
+    outage_overlaps: int
+    latency_seconds: float
+    ontime_fraction: float
+    passes: int
+    payload_passes: int
+    ttc_passes: int
+    peak_bytes: float
+    end_bytes: float
+
+
+class Accounted(BaseModel):
+    """Figures already published for this week. Not recomputed into new headlines."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    loss_bytes: float = Field(description="gsda accounted loss, capacity minus received.")
+    conflict_seconds: float
+    maintenance_collisions: int
+    portal_pairs: int = Field(description="Rows gsda flags as booked on two networks.")
+    commercial_pairs: int = Field(description="Pairs that are actually two invoices.")
+    actually_missing_bytes: float
+
+
+class Report(BaseModel):
+    """The comparison the CLI prints and the page renders."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    operator: str
+    week_label: str
+    plans: list[PlanScore]
+    decisions: list[str]
+    accounted: Accounted
+    assumptions: list[str]
+    meets_demand: bool
