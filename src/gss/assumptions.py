@@ -46,6 +46,10 @@ REMAINDER_MIN_S = 60.0
 # One S-band contact per satellite in each bin, when the catalog has one.
 TTC_BIN_SECONDS = 6 * 3600.0
 
+# Prior-orbit backlog deadline. Same 72 h the fleet simulator uses for that product.
+# Deadline-first playback dumps a customer collect before this backlog.
+PRIOR_DEADLINE_S = 72 * 3600.0
+
 # Drop passes only while the recorder stays under this fraction of capacity.
 RECORDER_MARGIN = 0.90
 
@@ -164,13 +168,15 @@ def assumption_lines() -> list[str]:
             "does not carry occupied bandwidth. Reserved-minute discounts are not applied."
         ),
         (
-            "A station conflict is two spacecraft on one antenna at the same time. "
-            "The higher pass keeps the dish. The other keeps only the seconds that "
-            "do not overlap. "
-            f"A move onto the sibling dish needs {SETUP_SECONDS / 60:.0f} min of setup "
-            f"and {TEARDOWN_SECONDS / 60:.0f} min of teardown, and the same AOS and LOS: "
-            "visibility belongs to the site. Passes already on a dish are not opened "
-            "up to insert a gap the provider did not schedule."
+            "A station conflict is gsda's: two spacecraft on one antenna, over "
+            "setup_start to teardown_end when the file has those times, otherwise "
+            "over the planned window. This timeline sets neither field. No pair on "
+            "one antenna comes within 5 min without already overlapping, so the "
+            "open conflict stays 482 s. A fixed 5 min pad is not that definition. "
+            f"A move onto the sibling dish still needs {SETUP_SECONDS / 60:.0f} min of "
+            f"setup and {TEARDOWN_SECONDS / 60:.0f} min of teardown, and the same AOS "
+            "and LOS. The higher pass keeps the dish. The other keeps the seconds "
+            "that do not overlap."
         ),
         (
             "SG-42 maintenance is 18 Jan 2027 04:00-05:00Z, the outage in the timeline. "
@@ -186,13 +192,21 @@ def assumption_lines() -> list[str]:
             f"stays under {RECORDER_MARGIN:.0%} of capacity, and on-time value does "
             "not fall. On-time is value-weighted. Customers rotate with the orbit "
             f"index: {customers}. Latency runs from the end of the collect to the "
-            "playback that finishes it. Oldest bytes leave first."
+            "playback that finishes it. Playback is earliest-deadline, not oldest-first. "
+            f"The {INITIAL_FILL_FRACTION:.0%} initial fill is the replay's prior-orbit "
+            f"backlog, kept so this repo does not invent a different recorder. It has a "
+            f"{PRIOR_DEADLINE_S / 3600:.0f} h deadline, the fleet simulator's prior product, "
+            "so it does not jump ahead of a customer collect. The fleet simulator's "
+            "on-time compares oldest-first with value-first. This on-time is neither."
         ),
         (
-            "S-band is a command cadence: one contact per satellite in each "
-            f"{TTC_BIN_SECONDS / 3600:.0f} h bin, the cheapest pass at or above 10° "
-            "when there is one. Bins with no S-band stay empty. That cadence is an "
-            "assumption, not a number from the timeline."
+            "S-band and X-band in this fixture are separate bookings. All 109 S-band "
+            "contacts are at Svalbard, and none overlaps a same-satellite X-band pass. "
+            "The shortest gap is about 85 min. A real KSAT dish can carry TT&C on the "
+            "X-band pass; this file does not, so folding them together would invent a "
+            "contact. S-band cost is an operator cadence, one contact per satellite "
+            f"per {TTC_BIN_SECONDS / 3600:.0f} h when the catalog has one at or above "
+            "10°. It is not part of the network-choice saving. Bins with no S-band stay empty."
         ),
         (
             "The planner uses expected yield, not the week's outcomes. The AWS "
@@ -203,12 +217,15 @@ def assumption_lines() -> list[str]:
             "Those figures are not recomputed here."
         ),
         (
-            "Cheapest-only keeps the lower invoice on every visibility and still buys "
-            "every pass, including near-mask passes and the Troll conflict. KSAT-only "
-            "drops AWS. AWS-only is the three Punta Arenas contacts in the file. "
-            "The recommendation is one invoice per visibility, the move off the "
-            "conflict, maintenance respected, and the passes the recorder does not need "
-            "left unbought. It is a greedy pass over the catalog. It is not a claim "
-            "of a global optimum."
+            "Baselines isolate one decision each. Booked is every commercial contact. "
+            "One invoice keeps a single commercial provider on each visibility and "
+            "still buys every pass, including the Troll conflict. S-band cadence keeps "
+            "every X-band contact and thins only command passes. The recommendation "
+            "does all three, moves the conflict onto the free dish, and leaves short "
+            "passes unbought while the recorder still ends at or below its start. "
+            "AWS alone is a footnote: this timeline has no AWS polar site. "
+            "The search is greedy. It is not a claim of a global optimum. "
+            "A collect duty below 1 scales the imaging volume and is a second scenario, "
+            "not a change to the replay's 360 s collect."
         ),
     ]

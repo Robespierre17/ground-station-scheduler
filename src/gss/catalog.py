@@ -156,6 +156,11 @@ def _offer(contact: Contact, antenna: Antenna, satellite_name: str) -> Offer | N
         fraction = NOMINAL_PLAYBACK_FRACTION
     duration = (contact.planned_los - contact.planned_aos).total_seconds()
     priced = quote_contact(contact.provider, payload, duration)
+    if contact.status in (ContactStatus.COMPLETED, ContactStatus.PARTIAL, ContactStatus.FAILED):
+        received: float | None = float(contact.data_volume_bytes or 0.0)
+    else:
+        received = None
+    below = duration < MIN_BOOKING_DURATION_S or float(elevation) < MIN_BOOKING_ELEVATION_DEG
     return Offer(
         id=contact.id,
         satellite_id=contact.satellite_id,
@@ -178,6 +183,8 @@ def _offer(contact: Contact, antenna: Antenna, satellite_name: str) -> Offer | N
         usd_per_min=priced.usd_per_min,
         byte_rate=(fraction * rate / 8.0) if payload else 0.0,
         status=contact.status.value,
+        below_booking_minimum=below,
+        received_bytes=received,
     )
 
 

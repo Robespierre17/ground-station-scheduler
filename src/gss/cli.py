@@ -48,9 +48,14 @@ def summary_command(
         None,
         help="Canonical timeline JSON. Defaults to the vendored Helios week.",
     ),
+    collect_duty: float = typer.Option(
+        1.0,
+        "--collect-duty",
+        help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
+    ),
 ) -> None:
     """Print the recommended plan against what was booked."""
-    _print(_load(source))
+    _print(_load(source, collect_duty))
 
 
 @app.command("plan")
@@ -61,9 +66,14 @@ def plan_command(
     ),
     html: Path | None = typer.Option(None, "--html", help="Write the self-contained plan page."),
     json_out: Path | None = typer.Option(None, "--json", help="Write the plan report as JSON."),
+    collect_duty: float = typer.Option(
+        1.0,
+        "--collect-duty",
+        help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
+    ),
 ) -> None:
     """Write the comparison page and the headline numbers."""
-    report = _load(source)
+    report = _load(source, collect_duty)
     if html is not None:
         html.write_text(render_page(report), encoding="utf-8")
         typer.echo(f"wrote {html}")
@@ -104,6 +114,13 @@ def _print(report: Report) -> None:
         f"  On time             {percent(booked.ontime_fraction)} -> "
         f"{percent(recommended.ontime_fraction)}"
     )
+    typer.echo(
+        f"  With hindsight      {gb(booked.realized_bytes)} -> {gb(recommended.realized_bytes)}"
+    )
+    typer.echo()
+    for line in report.savings:
+        typer.echo(f"  {line.label}: {money(line.usd)}")
+        typer.echo(f"    {line.detail}")
     typer.echo()
     for plan in report.plans:
         typer.echo(
@@ -123,14 +140,16 @@ def _plan(report: Report, key: str) -> PlanScore:
     _fail(f"missing plan {key}")
 
 
-def _load(source: Path | None) -> Report:
+def _load(source: Path | None, collect_duty: float = 1.0) -> Report:
     if source is not None and not source.is_file():
         _fail(f"not a file: {source}")
+    if collect_duty <= 0:
+        _fail("collect duty must be > 0")
     try:
         catalog = load_catalog(source)
+        return build_report(catalog, collect_duty=collect_duty)
     except (GsdaError, OSError, ValueError) as exc:
         _fail(str(exc))
-    return build_report(catalog)
 
 
 def _fail(message: str) -> NoReturn:

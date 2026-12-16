@@ -73,6 +73,16 @@ def test_higher_elevation_keeps_the_dish() -> None:
     assert overlap_seconds(low, high) == 600
 
 
+def test_earliest_deadline_dumps_a_collect_before_the_backlog() -> None:
+    start = datetime(2027, 1, 18, tzinfo=UTC)
+    stop = start + timedelta(days=1)
+    window_aos = start + timedelta(hours=1)
+    window_los = window_aos + timedelta(minutes=20)
+    primary = _offer(aos=window_aos, los=window_los)
+    stats = simulate_satellite("HELIOS-1", [primary], [primary], start, stop)
+    assert stats.ontime_numerator > 0
+
+
 def test_a_pass_dumps_at_the_yield_rate_and_does_not_double_on_two_networks() -> None:
     start = datetime(2027, 1, 18, tzinfo=UTC)
     stop = start + timedelta(days=1)
