@@ -605,15 +605,28 @@ def _fleet_latency(catalog: Catalog, plan: list[Offer], collect_duty: float) -> 
 def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
     """Booked contacts, flagged when the recommendation still buys them."""
     kept = {_root(offer.id) for offer in recommended.offers}
-    return [
-        PassWindow(
-            site_name=offer.site_name,
-            band=offer.band,
-            aos=offer.aos,
-            kept=offer.id in kept or _root(offer.id) in kept,
+    moved: dict[str, str] = {}
+    for offer in recommended.offers:
+        root = _root(offer.id)
+        if offer.id != root:
+            moved[root] = offer.station_label
+    windows: list[PassWindow] = []
+    for offer in booked.offers:
+        root = _root(offer.id)
+        destination = moved.get(root)
+        if destination == offer.station_label:
+            destination = None
+        windows.append(
+            PassWindow(
+                site_name=offer.site_name,
+                station_label=offer.station_label,
+                band=offer.band,
+                aos=offer.aos,
+                kept=offer.id in kept or root in kept,
+                moved_to=destination,
+            )
         )
-        for offer in booked.offers
-    ]
+    return windows
 
 
 def _pair_test_unbought(booked: tuple[Offer, ...], recommended: tuple[Offer, ...]) -> int:

@@ -5,9 +5,18 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 
-def gb(nbytes: float) -> str:
-    """Decimal gigabytes, two places."""
-    return f"{nbytes / 1e9:.2f} GB"
+def gb(nbytes: float, *, places: int = 2) -> str:
+    """Decimal gigabytes, with thousands separators.
+
+    ``places`` is 2 in the working numbers and 0 in the hero. Half-up
+    rounding matches on Python 3.11, 3.12, and 3.13.
+    """
+    quantum = Decimal("1") if places <= 0 else Decimal(f"1e-{places}")
+    number = Decimal(f"{abs(nbytes) / 1e9:.8f}").quantize(quantum, rounding=ROUND_HALF_UP)
+    sign = "-" if nbytes < 0 else ""
+    if places <= 0:
+        return f"{sign}{int(number):,} GB"
+    return f"{sign}{number:,.{places}f} GB"
 
 
 def _cents(amount: float) -> Decimal:

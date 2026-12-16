@@ -220,9 +220,11 @@ class PassWindow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     site_name: str
+    station_label: str
     band: str
     aos: datetime
     kept: bool
+    moved_to: str | None = None
 
 
 class Accounted(BaseModel):

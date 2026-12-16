@@ -1,7 +1,7 @@
 """Self-contained HTML story for the Helios week.
 
-The page is static. Every figure is formatted from the report. Inter is
-loaded from a CDN when the network allows it; the system stack is the fallback.
+The page is static. Every figure is formatted from the report. Type is a
+system stack, so the hero does not reflow when the network is down.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ body {
     radial-gradient(700px 380px at -20% 8%, rgba(126, 224, 255, 0.08), transparent 50%),
     var(--bg);
   color: var(--text);
-  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   line-height: 1.5;
   font-size: 1rem;
 }
@@ -108,7 +108,7 @@ def render_page(report: Report) -> str:
             _problem(),
             _steps(),
             _results(report),
-            _cadence(report),
+            _picture(report),
             _credibility(report),
             _method(report),
             _footer(report),
@@ -120,9 +120,6 @@ def render_page(report: Report) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>{_CSS}</style>
 </head>
 <body>
@@ -144,65 +141,71 @@ def _by_key(report: Report, key: str) -> PlanScore:
 def _hero(report: Report) -> str:
     booked = _by_key(report, "booked")
     recommended = _by_key(report, "recommended")
-    saved = booked.cost_usd - recommended.cost_usd
-    ontime = percent(recommended.ontime_fraction)
-    same = ontime == percent(booked.ontime_fraction)
-    ontime_line = (
-        f"On-time stays {ontime}."
-        if same
-        else (
-            f"On-time {percent(recommended.ontime_fraction)} against "
-            f"{percent(booked.ontime_fraction)}."
+    cap = report.duty_capped
+    nominal_gap = booked.cost_usd - recommended.cost_usd
+    network = _network_decision(report)
+    if cap is not None and cap.latency_cap_hours is not None:
+        saved = cap.booked_cost_usd - cap.recommended_cost_usd
+        headline = money(saved)
+        stand = (
+            f"Same bookings, {cap.duty:.0%} imaging, "
+            f"a {cap.latency_cap_hours:.0f} h latency budget. "
+            f"{money(cap.recommended_cost_usd)} against {money(cap.booked_cost_usd)}."
         )
-    )
-    chips = [
-        (ontime, "on time, both plans" if same else "on time, recommended"),
-        (
-            "0"
-            if recommended.conflict_seconds < 30
-            else minutes_label(recommended.conflict_seconds),
-            f"minutes of conflict, from {minutes_label(booked.conflict_seconds)}",
-        ),
-        (
-            str(recommended.paid_twice),
-            f"passes paid twice, from {booked.paid_twice}",
-        ),
-    ]
-    items = "".join(
-        f"<li><b>{escape(value)}</b><span>{escape(caption)}</span></li>" for value, caption in chips
+    else:
+        headline = money(nominal_gap)
+        stand = (
+            f"{money(recommended.cost_usd)} recommended against {money(booked.cost_usd)} booked."
+        )
+    nominal = (
+        f"{money(network)} network decision on a week with no spare passes; "
+        f"{money(nominal_gap)} total gap including cadence and deferral. "
+        f"Payload {gb(recommended.delivered_bytes, places=0)} against "
+        f"{gb(booked.delivered_bytes, places=0)}."
     )
     return (
         "<header class='hero'><div class='hero-grid'><div>"
-        "<p class='kicker'>Neutral · cross-network</p>"
-        f"<h1>Buy the passes the recorder actually needs.</h1>"
-        f"<p class='lede'>{escape(report.operator)}, {escape(report.week_label)}. "
-        "An independent optimizer across every network in the timeline, "
-        "AWS Ground Station and KSAT among them. Not a booking service, "
-        "and not owned by one provider.</p>"
-        f"<p class='saved'><b>{escape(money(saved))}</b>"
-        "<span>saved on the nominal week</span></p>"
-        f"<p class='pair'>{escape(money(recommended.cost_usd))} recommended against "
-        f"{escape(money(booked.cost_usd))} booked. {escape(ontime_line)} "
-        f"Payload {escape(gb(recommended.delivered_bytes))} against "
-        f"{escape(gb(booked.delivered_bytes))}.</p>"
-        f"<ul class='micro'>{items}</ul>"
+        "<p class='kicker'>Ground station scheduler</p>"
+        "<h1>Buy the passes the recorder actually needs.</h1>"
+        f"<p class='lede'>The week shown is {escape(report.operator)}, "
+        f"{escape(report.week_label)}. An independent optimizer across every "
+        "network in the timeline, AWS Ground Station and KSAT among them. "
+        "Not a booking service, and not owned by one provider.</p>"
+        f"<p class='saved'><b>{escape(headline)}</b><span>saved</span></p>"
+        f"<p class='pair'>{escape(stand)}</p>"
+        f"<p class='note'>{escape(nominal)}</p>"
         "</div>"
         f"{_budget(report)}"
         "</div></header>"
     )
 
 
+def _network_decision(report: Report) -> float:
+    for label, usd, _color in _gap_segments(report):
+        if label == "Network decision":
+            return usd
+    return 0.0
+
+
 def _budget(report: Report) -> str:
     cap = report.duty_capped
     if cap is None or cap.latency_cap_hours is None:
         return ""
-    saved = cap.booked_cost_usd - cap.recommended_cost_usd
+    recommended_on = percent(cap.recommended_ontime_fraction)
+    booked_on = percent(cap.booked_ontime_fraction)
+    ontime = (
+        f"on time {recommended_on}"
+        if recommended_on == booked_on
+        else f"on time {recommended_on} against {booked_on}"
+    )
     return (
         "<aside class='budget'>"
         f"<p class='kicker'>{cap.duty:.0%} imaging · {cap.latency_cap_hours:.0f} h latency budget</p>"
-        f"<p><b>{escape(money(cap.recommended_cost_usd))}</b></p>"
-        f"<p class='fine'>against {escape(money(cap.booked_cost_usd))}, "
-        f"{escape(money(saved))} saved. The optimizer spends down to the latency budget.</p>"
+        f"<p>latency {escape(hours(cap.recommended_latency_seconds))} against "
+        f"{escape(hours(cap.booked_latency_seconds))} booked, {escape(ontime)}</p>"
+        f"<p class='fine'>{escape(money(cap.recommended_cost_usd))} against "
+        f"{escape(money(cap.booked_cost_usd))}. The optimizer spends down to the "
+        "latency budget.</p>"
         "</aside>"
     )
 
@@ -211,8 +214,8 @@ def _problem() -> str:
     cards = [
         (
             "Booked by habit",
-            "Each network's portal suggests a cadence: a command contact every few hours, "
-            "and every payload pass the week offers.",
+            "An operator books a command contact every few hours and every payload pass "
+            "the week offers, because nothing tells them which ones the recorder needs.",
         ),
         (
             "No view across them",
@@ -282,6 +285,7 @@ def _results(report: Report) -> str:
         "<div class='compare'>"
         "<div class='head'><span></span><span>Booked</span><span>Recommended</span></div>"
         f"{body}</div>"
+        f"<p class='note'>{escape(_rescue(report))}</p>"
         f"<p class='note'>End fill {escape(ends)}. "
         f"Recommended peak {escape(gb(recommended.peak_bytes))}, "
         f"booked peak {escape(gb(booked.peak_bytes))}.</p>"
@@ -361,6 +365,127 @@ def _stack(report: Report) -> str:
     )
 
 
+def _rescue(report: Report) -> str:
+    """Conflict minutes, and the bytes the move keeps on the air."""
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    left = _whole_minutes(booked.conflict_seconds)
+    right = _whole_minutes(recommended.conflict_seconds)
+    rescued = ""
+    for text in report.decisions:
+        if "would lose" in text and "GB" in text:
+            start = text.index("would lose ") + len("would lose ")
+            rescued = text[start:].split(" during", 1)[0]
+            break
+    line = f"{left} → {right} minutes conflict"
+    if rescued:
+        line = f"{line}, {rescued} rescued"
+    return line
+
+
+def _whole_minutes(seconds: float) -> str:
+    minutes = seconds / 60.0
+    if abs(minutes - round(minutes)) < 0.05:
+        return str(round(minutes))
+    return f"{minutes:.1f}"
+
+
+def _picture(report: Report) -> str:
+    windows = report.windows
+    if len(windows) < 2:
+        return ""
+    chart, note = _pass_map(windows)
+    return (
+        "<section>"
+        "<p class='kicker'>One picture</p>"
+        "<h2>Every booked pass, and which ones stay.</h2>"
+        "<p class='lede'>One row per site, across the week. A filled dot is still bought. "
+        "A hollow dot is left unbought.</p>"
+        f"{chart}"
+        f"<p class='note'>{escape(note)}</p>"
+        "</section>"
+    )
+
+
+def _pass_map(windows: list[PassWindow]) -> tuple[str, str]:
+    sites = sorted({item.site_name for item in windows})
+    origin = min(item.aos for item in windows).replace(hour=0, minute=0, second=0, microsecond=0)
+    last = max(item.aos for item in windows)
+    days: list[datetime] = []
+    cursor = origin
+    while cursor.date() <= last.date():
+        days.append(cursor)
+        cursor += timedelta(days=1)
+    grouped: dict[tuple[str, datetime], list[PassWindow]] = {}
+    for item in windows:
+        day = item.aos.replace(hour=0, minute=0, second=0, microsecond=0)
+        grouped.setdefault((item.site_name, day), []).append(item)
+    pitch = 7.0
+    cols = 5
+    label_w = 92.0
+    day_w = 38.0
+    header = 16.0
+
+    def cell_rows(count: int) -> int:
+        if count <= 0:
+            return 1
+        return (count + cols - 1) // cols
+
+    row_heights = []
+    for site in sites:
+        deepest = 1
+        for day in days:
+            deepest = max(deepest, cell_rows(len(grouped.get((site, day), []))))
+        row_heights.append(deepest * pitch + 8)
+    width = label_w + len(days) * day_w
+    height = header + sum(row_heights) + 4
+    parts = [
+        f'<svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" '
+        'aria-label="Booked passes by site. Filled dots are kept.">',
+    ]
+    for index, day in enumerate(days):
+        x = label_w + index * day_w
+        parts.append(f'<text x="{x + 2:.1f}" y="12" fill="#93a0b5" font-size="10">{day.day}</text>')
+    top = header
+    moves: list[str] = []
+    for site, row_h in zip(sites, row_heights, strict=True):
+        parts.append(
+            f'<text x="0" y="{top + row_h / 2:.1f}" fill="#e8eef7" font-size="10">{escape(site)}</text>'
+        )
+        for index, day in enumerate(days):
+            cell = sorted(
+                grouped.get((site, day), []), key=lambda item: (item.aos, item.station_label)
+            )
+            for offset, item in enumerate(cell):
+                cx = label_w + index * day_w + 4 + (offset % cols) * pitch
+                cy = top + 6 + (offset // cols) * pitch
+                if item.kept:
+                    fill = "#7ee0ff"
+                    stroke = "#e7c27a" if item.moved_to else "none"
+                else:
+                    fill = "none"
+                    stroke = "#8b93a7"
+                parts.append(
+                    f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.3" fill="{fill}" '
+                    f'stroke="{stroke}" stroke-width="1.2">'
+                    f"<title>{escape(item.station_label)} {item.aos:%d %b %H:%M}</title></circle>"
+                )
+                if item.moved_to:
+                    moves.append(f"{item.station_label} → {item.moved_to} on {item.aos:%d %b}")
+        top += row_h
+    parts.append("</svg>")
+    kept = sum(1 for item in windows if item.kept)
+    note = f"{len(windows)} booked passes, {kept} still bought."
+    if moves:
+        note = f"{note} {' '.join(dict.fromkeys(moves))}."
+    legend = (
+        "<ul class='legend'><li><i style='background:#7ee0ff'></i>Kept</li>"
+        "<li><i style='background:transparent;border:1px solid #8b93a7'></i>Unbought</li></ul>"
+    )
+    figure = "<figure>" + "".join(parts) + legend + "</figure>"
+    return figure, note
+
+
 def _cadence(report: Report) -> str:
     rows = _command_days(report.windows)
     if len(rows) < 2:
@@ -370,16 +495,7 @@ def _cadence(report: Report) -> str:
     chart = _day_bars(rows)
     booked = sum(booked_n for _day, booked_n, _kept in rows)
     kept = sum(kept_n for _day, _booked_n, kept_n in rows)
-    return (
-        "<section>"
-        "<p class='kicker'>One picture</p>"
-        f"<h2>Command contacts at {escape(where)}.</h2>"
-        "<p class='lede'>Each day, the command contacts that were booked and the ones "
-        "the recommendation still buys.</p>"
-        f"{chart}"
-        f"<p class='note'>{booked} booked command contacts in this picture, {kept} kept.</p>"
-        "</section>"
-    )
+    return f"<p>Command contacts at {escape(where)}. {booked} booked, {kept} kept.</p>{chart}"
 
 
 def _command_days(windows: list[PassWindow]) -> list[tuple[datetime, int, int]]:
@@ -498,23 +614,24 @@ def _method(report: Report) -> str:
     )
     duty = _duty_line(report)
     return (
-        "<section>"
-        "<p class='kicker'>Under the page</p>"
-        "<h2>The working numbers.</h2>"
-        f"<p class='note'>{escape(lead)}</p>"
-        f"<p class='note'>Recommended misses {recommended.missed_count}, "
+        "<details class='working'>"
+        "<summary>The working numbers</summary>"
+        "<div class='inner'>"
+        f"<p>{escape(lead)}</p>"
+        f"<p>Recommended misses {recommended.missed_count}, "
         f"pending {recommended.pending_count}. Booked misses {booked.missed_count}, "
         f"pending {booked.pending_count}. "
         f"{escape(duty)}</p>"
-        "<details><summary>Where the money goes</summary>"
-        f"<div class='inner'><ul>{saving_bits}</ul></div></details>"
-        "<details><summary>The four plans</summary>"
-        f"<div class='inner'><ul>{plans}</ul></div></details>"
-        "<details><summary>Why these passes</summary>"
-        f"<div class='inner'><ol>{decisions}</ol></div></details>"
-        "<details><summary>Assumptions</summary>"
-        f"<div class='inner'><ul>{assumptions}</ul></div></details>"
-        "</section>"
+        "<h3>Where the money goes</h3>"
+        f"<ul>{saving_bits}</ul>"
+        f"{_cadence(report)}"
+        "<h3>The four plans</h3>"
+        f"<ul>{plans}</ul>"
+        "<h3>Why these passes</h3>"
+        f"<ol>{decisions}</ol>"
+        "<h3>Assumptions</h3>"
+        f"<ul>{assumptions}</ul>"
+        "</div></details>"
     )
 
 
