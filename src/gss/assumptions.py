@@ -196,8 +196,11 @@ def assumption_lines() -> list[str]:
             f"The {INITIAL_FILL_FRACTION:.0%} initial fill is the replay's prior-orbit "
             f"backlog, kept so this repo does not invent a different recorder. It has a "
             f"{PRIOR_DEADLINE_S / 3600:.0f} h deadline, the fleet simulator's prior product, "
-            "so it does not jump ahead of a customer collect. The fleet simulator's "
-            "on-time compares oldest-first with value-first. This on-time is neither."
+            "so it does not jump ahead of a customer collect. "
+            "This repo plays back earliest-deadline-first; the fleet simulator compares "
+            "oldest-first with value-first. The three are not interchangeable. "
+            "A product whose deadline is after the week, and that is still aboard, is "
+            "pending. It is not counted as missed."
         ),
         (
             "S-band and X-band in this fixture are separate bookings. All 109 S-band "

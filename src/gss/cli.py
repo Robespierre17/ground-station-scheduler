@@ -53,9 +53,14 @@ def summary_command(
         "--collect-duty",
         help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
     ),
+    max_latency_hours: float | None = typer.Option(
+        None,
+        "--max-latency-hours",
+        help="Refuse a drop that pushes value-weighted latency past this many hours.",
+    ),
 ) -> None:
     """Print the recommended plan against what was booked."""
-    _print(_load(source, collect_duty))
+    _print(_load(source, collect_duty, max_latency_hours))
 
 
 @app.command("plan")
@@ -71,9 +76,14 @@ def plan_command(
         "--collect-duty",
         help="Fraction of the 360 s imaging collect. 1 is the Helios week.",
     ),
+    max_latency_hours: float | None = typer.Option(
+        None,
+        "--max-latency-hours",
+        help="Refuse a drop that pushes value-weighted latency past this many hours.",
+    ),
 ) -> None:
     """Write the comparison page and the headline numbers."""
-    report = _load(source, collect_duty)
+    report = _load(source, collect_duty, max_latency_hours)
     if html is not None:
         html.write_text(render_page(report), encoding="utf-8")
         typer.echo(f"wrote {html}")
@@ -115,6 +125,10 @@ def _print(report: Report) -> None:
         f"{percent(recommended.ontime_fraction)}"
     )
     typer.echo(
+        f"  Missed / pending    {booked.missed_count}/{booked.pending_count} -> "
+        f"{recommended.missed_count}/{recommended.pending_count}"
+    )
+    typer.echo(
         f"  With hindsight      {gb(booked.realized_bytes)} -> {gb(recommended.realized_bytes)}"
     )
     typer.echo()
@@ -140,14 +154,24 @@ def _plan(report: Report, key: str) -> PlanScore:
     _fail(f"missing plan {key}")
 
 
-def _load(source: Path | None, collect_duty: float = 1.0) -> Report:
+def _load(
+    source: Path | None,
+    collect_duty: float = 1.0,
+    max_latency_hours: float | None = None,
+) -> Report:
     if source is not None and not source.is_file():
         _fail(f"not a file: {source}")
     if collect_duty <= 0:
         _fail("collect duty must be > 0")
+    if max_latency_hours is not None and max_latency_hours <= 0:
+        _fail("max latency must be > 0")
     try:
         catalog = load_catalog(source)
-        return build_report(catalog, collect_duty=collect_duty)
+        return build_report(
+            catalog,
+            collect_duty=collect_duty,
+            max_latency_hours=max_latency_hours,
+        )
     except (GsdaError, OSError, ValueError) as exc:
         _fail(str(exc))
 

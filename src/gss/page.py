@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 
 from gss.formatutil import gb, hours, minutes_label, money, percent
-from gss.models import PlanScore, Report
+from gss.models import DutyCase, PlanScore, Report
 
 _CSS = """
 :root { color-scheme: light; }
@@ -104,7 +104,10 @@ def _tiles(report: Report) -> str:
         ),
         (
             percent(recommended.ontime_fraction),
-            f"on time, earliest-deadline, from {percent(booked.ontime_fraction)}",
+            (
+                f"on time, earliest-deadline. {recommended.missed_count} missed, "
+                f"{recommended.pending_count} pending at week end"
+            ),
         ),
         (
             hours(recommended.latency_seconds),
@@ -157,7 +160,12 @@ def _chart(report: Report) -> str:
         y = 8 + index * (bar_h + gap)
         delta = _printed_delta(report, plan, booked)
         length = max(2.0, (max(delta, 0.0) / top) * 180)
-        color = "#1f6b3a" if plan.key == "recommended" else "#1e4d7b"
+        if plan.key == "recommended":
+            color = "#1f6b3a"
+        elif plan.key == "cadence":
+            color = "#9a9386"
+        else:
+            color = "#1e4d7b"
         parts.append(
             f'<text x="0" y="{y + 15}" font-size="12" fill="#1c1915">{escape(plan.label)}</text>'
         )
@@ -183,8 +191,9 @@ def _breakdown(report: Report) -> str:
         for item in report.savings
     )
     minimum = (
-        f"<p class='note'>The portal offered {report.below_booking_minimum} passes "
-        "under 10° or 120 s. Those are below the booking minimum.</p>"
+        f"<p class='note'>{report.below_pair_test} of {sum(plan.passes for plan in report.plans if plan.key == 'booked')} "
+        "offers are under 10° or 120 s, the replay's test for a second invoice. "
+        f"{report.pair_test_unbought} of them are left unbought; the rest still earn their gigabytes.</p>"
     )
     return f"<h2>Where the money goes</h2><ol class='notes'>{items}</ol>{minimum}"
 
@@ -216,12 +225,32 @@ def _duty(report: Report) -> str:
         return ""
     return (
         "<h2>If imaging were lighter</h2>"
-        f"<p class='note'>At {case.duty:.0%} of the 360 s collect, the recommendation buys "
-        f"{case.recommended_passes} passes against {case.booked_passes} booked "
-        f"({case.unbought_passes} unbought), {escape(money(case.recommended_cost_usd))} "
-        f"against {escape(money(case.booked_cost_usd))}, "
-        f"{escape(gb(case.recommended_delivered_bytes))} expected. "
-        "The nominal week is the full collect. This is the spare-pass case.</p>"
+        f"<p class='note'>At {case.duty:.0%} of the 360 s collect, "
+        f"{escape(money(case.recommended_cost_usd))} against {escape(money(case.booked_cost_usd))}, "
+        f"latency {escape(hours(case.recommended_latency_seconds))} against "
+        f"{escape(hours(case.booked_latency_seconds))}, "
+        f"{escape(_ontime_phrase(case))}. "
+        f"{_cap_sentence(report)}</p>"
+    )
+
+
+def _ontime_phrase(case: DutyCase) -> str:
+    recommended = percent(case.recommended_ontime_fraction)
+    booked = percent(case.booked_ontime_fraction)
+    if recommended == booked:
+        return f"on time {recommended} either way"
+    return f"on time {recommended} against {booked}"
+
+
+def _cap_sentence(report: Report) -> str:
+    cap = report.duty_capped
+    if cap is None or cap.latency_cap_hours is None:
+        return "The nominal week is the full collect."
+    saved = cap.booked_cost_usd - cap.recommended_cost_usd
+    return (
+        f"With --max-latency-hours {cap.latency_cap_hours:.0f}: "
+        f"{money(saved)} saved, latency {hours(cap.recommended_latency_seconds)} "
+        f"against {hours(cap.booked_latency_seconds)} booked."
     )
 
 

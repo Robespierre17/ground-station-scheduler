@@ -49,25 +49,39 @@ def build_report(
     *,
     collect_duty: float = 1.0,
     alternate_duty: float | None = 0.6,
+    max_latency_hours: float | None = None,
 ) -> Report:
     """Recommended plan, the isolating baselines, and an optional lower duty."""
     if collect_duty <= 0:
         raise ValueError("collect duty must be > 0")
-    report = _assemble(catalog, collect_duty)
+    if max_latency_hours is not None and max_latency_hours <= 0:
+        raise ValueError("max latency must be > 0")
+    report = _assemble(catalog, collect_duty, max_latency_hours)
     if alternate_duty is not None and alternate_duty != collect_duty and collect_duty == 1.0:
-        other = _assemble(catalog, alternate_duty)
-        booked = _score(other, "booked")
-        recommended = _score(other, "recommended")
-        report.duty_case = DutyCase(
-            duty=alternate_duty,
-            booked_cost_usd=booked.cost_usd,
-            recommended_cost_usd=recommended.cost_usd,
-            booked_passes=booked.passes,
-            recommended_passes=recommended.passes,
-            unbought_passes=booked.passes - recommended.passes,
-            recommended_delivered_bytes=recommended.delivered_bytes,
-        )
+        other = _assemble(catalog, alternate_duty, None)
+        report.duty_case = _duty_case(other, alternate_duty, None)
+        capped = _assemble(catalog, alternate_duty, 4.0)
+        report.duty_capped = _duty_case(capped, alternate_duty, 4.0)
     return report
+
+
+def _duty_case(report: Report, duty: float, cap_hours: float | None) -> DutyCase:
+    booked = _score(report, "booked")
+    recommended = _score(report, "recommended")
+    return DutyCase(
+        duty=duty,
+        booked_cost_usd=booked.cost_usd,
+        recommended_cost_usd=recommended.cost_usd,
+        booked_passes=booked.passes,
+        recommended_passes=recommended.passes,
+        unbought_passes=booked.passes - recommended.passes,
+        recommended_delivered_bytes=recommended.delivered_bytes,
+        booked_latency_seconds=booked.latency_seconds,
+        recommended_latency_seconds=recommended.latency_seconds,
+        booked_ontime_fraction=booked.ontime_fraction,
+        recommended_ontime_fraction=recommended.ontime_fraction,
+        latency_cap_hours=cap_hours,
+    )
 
 
 def _score(report: Report, key: str) -> PlanScore:
@@ -77,8 +91,8 @@ def _score(report: Report, key: str) -> PlanScore:
     raise KeyError(key)
 
 
-def _assemble(catalog: Catalog, collect_duty: float) -> Report:
-    plans = build_plans(catalog, collect_duty=collect_duty)
+def _assemble(catalog: Catalog, collect_duty: float, max_latency_hours: float | None) -> Report:
+    plans = build_plans(catalog, collect_duty=collect_duty, max_latency_hours=max_latency_hours)
     scores = [score_plan(catalog, plan, collect_duty=collect_duty) for plan in plans]
     recommended = next(plan for plan in plans if plan.key == "recommended")
     booked_score = next(item for item in scores if item.key == "booked")
@@ -99,14 +113,20 @@ def _assemble(catalog: Catalog, collect_duty: float) -> Report:
         assumptions=assumption_lines(),
         meets_demand=_fleet_meets(catalog, recommended, collect_duty),
         savings=_savings(catalog.offers, recommended.offers, booked_score, rec_score),
-        below_booking_minimum=sum(1 for offer in catalog.offers if offer.below_booking_minimum),
+        below_pair_test=sum(1 for offer in catalog.offers if offer.below_pair_test),
+        pair_test_unbought=_pair_test_unbought(catalog.offers, recommended.offers),
         aws_only_note=_aws_note(catalog, collect_duty),
     )
 
 
-def build_plans(catalog: Catalog, *, collect_duty: float = 1.0) -> list[Plan]:
+def build_plans(
+    catalog: Catalog,
+    *,
+    collect_duty: float = 1.0,
+    max_latency_hours: float | None = None,
+) -> list[Plan]:
     """Recommended plan plus baselines that each change one decision."""
-    recommended = _recommend(catalog, collect_duty)
+    recommended = _recommend(catalog, collect_duty, max_latency_hours)
     booked = Plan(
         key="booked",
         label="Booked",
@@ -142,6 +162,8 @@ def score_plan(catalog: Catalog, plan: Plan, *, collect_duty: float = 1.0) -> Pl
     lat_den = 0.0
     on_num = 0.0
     on_den = 0.0
+    pending = 0
+    missed = 0
     ends: list[SatEnd] = []
     for name in _names(catalog):
         sat_offers = [offer for offer in plan.offers if offer.satellite_name == name]
@@ -171,6 +193,8 @@ def score_plan(catalog: Catalog, plan: Plan, *, collect_duty: float = 1.0) -> Pl
         lat_den += stats.latency_denominator
         on_num += stats.ontime_numerator
         on_den += stats.ontime_denominator
+        pending += stats.pending_count
+        missed += stats.missed_count
         ends.append(SatEnd(name=name, end_bytes=stats.end_bytes))
     payload = sum(1 for offer in plan.offers if offer.payload)
     ttc = sum(1 for offer in plan.offers if offer.band == "S")
@@ -188,6 +212,8 @@ def score_plan(catalog: Catalog, plan: Plan, *, collect_duty: float = 1.0) -> Pl
         outage_overlaps=_outage_overlaps(plan.offers, catalog),
         latency_seconds=latency,
         ontime_fraction=ontime,
+        missed_count=missed,
+        pending_count=pending,
         passes=len(plan.offers),
         payload_passes=payload,
         ttc_passes=ttc,
@@ -198,7 +224,7 @@ def score_plan(catalog: Catalog, plan: Plan, *, collect_duty: float = 1.0) -> Pl
     )
 
 
-def _recommend(catalog: Catalog, collect_duty: float) -> Plan:
+def _recommend(catalog: Catalog, collect_duty: float, max_latency_hours: float | None) -> Plan:
     decisions: list[Decision] = []
     trimmed, trim_notes = _trim_outages(catalog.offers, catalog)
     decisions.extend(trim_notes)
@@ -209,7 +235,7 @@ def _recommend(catalog: Catalog, collect_duty: float) -> Plan:
     decisions.extend(swap_notes)
     moved, move_notes = _resolve_conflicts(winners, ttc, catalog)
     decisions.extend(move_notes)
-    kept, drop_notes = _drop_spare(moved, ttc, catalog, collect_duty)
+    kept, drop_notes = _drop_spare(moved, ttc, catalog, collect_duty, max_latency_hours)
     decisions.extend(drop_notes)
     dead = [offer for offer in catalog.offers if offer.band == "X" and not offer.payload]
     if dead:
@@ -379,16 +405,36 @@ def _drop_spare(
     ttc: list[Offer],
     catalog: Catalog,
     collect_duty: float,
+    max_latency_hours: float | None,
 ) -> tuple[list[Offer], list[Decision]]:
+    max_latency_s = None if max_latency_hours is None else max_latency_hours * 3600.0
     by_sat: dict[str, list[Offer]] = defaultdict(list)
     for offer in payload:
         by_sat[offer.satellite_name].append(offer)
+    if max_latency_s is None:
+        kept, dropped, refused = _drop_uncapped(by_sat, ttc, catalog, collect_duty)
+    else:
+        kept, dropped, refused = _drop_capped(by_sat, ttc, catalog, collect_duty, max_latency_s)
+    notes: list[Decision] = []
+    if dropped:
+        notes.append(Decision("drop", _drop_text(dropped)))
+    if refused is not None:
+        notes.append(Decision("keep", _keep_text(refused)))
+    return kept, notes
+
+
+def _drop_uncapped(
+    by_sat: dict[str, list[Offer]],
+    ttc: list[Offer],
+    catalog: Catalog,
+    collect_duty: float,
+) -> tuple[list[Offer], list[Offer], Offer | None]:
     kept: list[Offer] = []
     dropped: list[Offer] = []
     refused: Offer | None = None
     for name in sorted(by_sat):
         current = list(by_sat[name])
-        others = [offer for offer in payload if offer.satellite_name != name]
+        others = [offer for sat, rows in by_sat.items() if sat != name for offer in rows]
         floor = _sat_stats(name, current, [*current, *others, *ttc], catalog, collect_duty)
         worst = sorted(current, key=lambda item: (-item.dollars_per_gb(), item.aos, item.id))
         for offer in worst:
@@ -400,12 +446,70 @@ def _drop_spare(
             elif refused is None:
                 refused = offer
         kept.extend(current)
-    notes: list[Decision] = []
-    if dropped:
-        notes.append(Decision("drop", _drop_text(dropped)))
-    if refused is not None:
-        notes.append(Decision("keep", _keep_text(refused)))
-    return kept, notes
+    return kept, dropped, refused
+
+
+def _drop_capped(
+    by_sat: dict[str, list[Offer]],
+    ttc: list[Offer],
+    catalog: Catalog,
+    collect_duty: float,
+    max_latency_s: float,
+) -> tuple[list[Offer], list[Offer], Offer | None]:
+    """Drop the worst gigabytes while the fleet latency stays under the cap."""
+    current = {name: list(rows) for name, rows in by_sat.items()}
+    floors = {
+        name: _sat_stats(name, rows, [*rows, *ttc, *_others(by_sat, name)], catalog, collect_duty)
+        for name, rows in by_sat.items()
+    }
+    pool = sorted(
+        (offer for rows in by_sat.values() for offer in rows),
+        key=lambda item: (-item.dollars_per_gb(), item.aos, item.id),
+    )
+    dropped: list[Offer] = []
+    refused: Offer | None = None
+    for offer in pool:
+        name = offer.satellite_name
+        if offer not in current[name]:
+            continue
+        trial = [item for item in current[name] if item.id != offer.id]
+        plan_trial = [
+            item for sat, rows in current.items() for item in (trial if sat == name else rows)
+        ]
+        plan_trial.extend(ttc)
+        stats = _sat_stats(name, trial, plan_trial, catalog, collect_duty)
+        if (
+            _still_healthy(stats, floors[name])
+            and _fleet_latency(catalog, plan_trial, collect_duty) <= max_latency_s
+        ):
+            current[name] = trial
+            dropped.append(offer)
+        elif refused is None:
+            refused = offer
+    kept = [offer for rows in current.values() for offer in rows]
+    return kept, dropped, refused
+
+
+def _others(by_sat: dict[str, list[Offer]], name: str) -> list[Offer]:
+    return [offer for sat, rows in by_sat.items() if sat != name for offer in rows]
+
+
+def _fleet_latency(catalog: Catalog, plan: list[Offer], collect_duty: float) -> float:
+    numerator = 0.0
+    denominator = 0.0
+    for name in _names(catalog):
+        sat_offers = [offer for offer in plan if offer.satellite_name == name]
+        stats = _sat_stats(name, sat_offers, plan, catalog, collect_duty)
+        numerator += stats.latency_numerator
+        denominator += stats.latency_denominator
+    if denominator <= 0:
+        return 0.0
+    return numerator / denominator
+
+
+def _pair_test_unbought(booked: tuple[Offer, ...], recommended: tuple[Offer, ...]) -> int:
+    kept = {_root(offer.id) for offer in recommended}
+    return sum(1 for offer in booked if offer.below_pair_test and offer.id not in kept)
 
 
 def _sat_stats(
@@ -564,15 +668,10 @@ def _drop_conflict_text(lower: Offer, higher: Offer) -> str:
 
 def _drop_text(dropped: list[Offer]) -> str:
     cost = sum(offer.price_usd for offer in dropped)
-    example = max(dropped, key=lambda item: item.dollars_per_gb())
+    nbytes = sum(offer.expected_bytes for offer in dropped)
     return (
-        f"Left {len(dropped)} passes unbought, {money(cost)}. "
-        "They are the expensive gigabytes: a short window still pays the billing minimum. "
-        f"Example: {example.satellite_name} {example.station_label} {_stamp(example)}, "
-        f"{example.elevation_deg:.1f}° and {example.duration_s:.0f} s, "
-        f"{money(example.price_usd)} for {gb(example.expected_bytes)} expected. "
-        "The 90% yield model does not zero them. The recorder still ends the week "
-        "at or below its starting fill without them."
+        f"{len(dropped)} passes the recorder does not need, the lowest-yield per dollar "
+        f"among the 150 Mbit/s contacts. {money(cost)} for {gb(nbytes)}."
     )
 
 

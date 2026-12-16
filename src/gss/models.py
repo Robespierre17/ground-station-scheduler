@@ -37,7 +37,7 @@ class Offer:
     usd_per_min: float
     byte_rate: float
     status: str
-    below_booking_minimum: bool = False
+    below_pair_test: bool = False
     received_bytes: float | None = None
 
     @property
@@ -79,7 +79,7 @@ class Offer:
             price_basis=priced.basis,
             usd_per_min=priced.usd_per_min,
             received_bytes=received,
-            below_booking_minimum=below,
+            below_pair_test=below,
         )
 
     def on_antenna(
@@ -157,6 +157,8 @@ class PlanScore(BaseModel):
     outage_overlaps: int
     latency_seconds: float
     ontime_fraction: float
+    missed_count: int
+    pending_count: int
     passes: int
     payload_passes: int
     ttc_passes: int
@@ -189,6 +191,11 @@ class DutyCase(BaseModel):
     recommended_passes: int
     unbought_passes: int
     recommended_delivered_bytes: float
+    booked_latency_seconds: float
+    recommended_latency_seconds: float
+    booked_ontime_fraction: float
+    recommended_ontime_fraction: float
+    latency_cap_hours: float | None = None
 
 
 class Accounted(BaseModel):
@@ -218,6 +225,8 @@ class Report(BaseModel):
     assumptions: list[str]
     meets_demand: bool
     savings: list[Saving]
-    below_booking_minimum: int
+    below_pair_test: int
+    pair_test_unbought: int
     aws_only_note: str
     duty_case: DutyCase | None = None
+    duty_capped: DutyCase | None = None

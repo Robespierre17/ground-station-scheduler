@@ -38,7 +38,7 @@ def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> N
 
     assert report.meets_demand
     assert round(booked.cost_usd) == 128_239
-    assert round(recommended.cost_usd) == 122_328
+    assert round(recommended.cost_usd) == 118_991
     assert round(invoice.cost_usd) == 127_381
     assert recommended.cost_usd < cadence.cost_usd < booked.cost_usd
     assert invoice.cost_usd < booked.cost_usd
@@ -63,7 +63,7 @@ def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> N
     assert cadence_line.usd > 3000
     assert report.duty_case is not None
     assert report.duty_case.unbought_passes > 50
-    assert report.below_booking_minimum > 0
+    assert report.below_pair_test > 0
     assert "no AWS polar site" in report.aws_only_note
 
 
@@ -86,7 +86,7 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     html = render_page(report)
     assert "viewport" in html
     assert "Recommended" in html
-    assert "$122,328" in html
+    assert "$118,991" in html
     assert "$128,239" in html
     assert "Command cadence" in html
     assert "stay on the recorder" in html or "stay aboard" in html
