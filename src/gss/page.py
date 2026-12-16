@@ -239,8 +239,8 @@ def _duty(report: Report) -> str:
         f"latency {escape(hours(case.recommended_latency_seconds))} against "
         f"{escape(hours(case.booked_latency_seconds))}, "
         f"{escape(_ontime_phrase(case))}. "
-        f"{escape(_end_phrase(case))} "
-        f"{_cap_sentence(report)}</p>"
+        f"{escape(_end_phrase(case))}"
+        f"{_cap_tail(report)}</p>"
     )
 
 
@@ -270,21 +270,27 @@ def _ontime_phrase(case: DutyCase) -> str:
     return f"on time {recommended} against {booked}"
 
 
+def _cap_tail(report: Report) -> str:
+    sentence = _cap_sentence(report)
+    if not sentence:
+        return ""
+    return " " + sentence
+
+
 def _cap_sentence(report: Report) -> str:
+    """The latency budget, omitted when it buys the same plan as the slack."""
     cap = report.duty_capped
     if cap is None or cap.latency_cap_hours is None:
-        return "The nominal week is the full collect."
-    saved = cap.booked_cost_usd - cap.recommended_cost_usd
-    same = ""
+        return ""
     case = report.duty_case
     if case is not None and cap.recommended_cost_usd == case.recommended_cost_usd:
-        same = (
-            " The 10% latency guard already holds this week under the cap, so the plan is the same."
-        )
+        return ""
+    saved = cap.booked_cost_usd - cap.recommended_cost_usd
     return (
-        f"With --max-latency-hours {cap.latency_cap_hours:.0f}: "
-        f"{money(saved)} saved, latency {hours(cap.recommended_latency_seconds)} "
-        f"against {hours(cap.booked_latency_seconds)} booked. {_end_phrase(cap)}{same}"
+        f"A {cap.latency_cap_hours:.0f} h latency budget spends down to "
+        f"{money(cap.recommended_cost_usd)} ({money(saved)} under booked), "
+        f"latency {hours(cap.recommended_latency_seconds)} against "
+        f"{hours(cap.booked_latency_seconds)} booked. {_end_phrase(cap)}"
     )
 
 

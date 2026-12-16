@@ -72,8 +72,12 @@ def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> N
     assert deferred.label == "Passes deferred, not saved"
     assert "whenever it is downlinked" in deferred.detail
     assert report.duty_case is not None
+    assert report.duty_capped is not None
     assert report.duty_case.recommended_ends
     assert report.duty_case.unbought_passes > 20
+    assert report.duty_capped.recommended_cost_usd < report.duty_case.recommended_cost_usd
+    assert report.duty_capped.recommended_latency_seconds <= 4 * 3600 + 1
+    assert any("replaces the 10% slack" in line for line in report.assumptions)
     assert "optimizer drops" in report.pair_test_note
     assert "S-band cadence" in report.pair_test_note
     assert report.below_pair_test > 0
@@ -94,6 +98,7 @@ def test_decisions_name_the_tradeoffs(report) -> None:  # type: ignore[no-untype
     assert "20:19Z" in text
     assert "Troll 17:00Z" in text
     assert "mid-Pacific" in text
+    assert "They are" in text
     page = render_page(report)
     assert "1.06 GB" in page
     assert "25.33 GB" in page
@@ -112,6 +117,7 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     assert "Passes deferred, not saved" in html
     assert "left aboard" in html
     assert "End fill" in html
+    assert "latency budget" in html
     assert "Not a booking service" in html
     checked = Path("examples/helios-schedule.html").read_text(encoding="utf-8")
     assert checked == html

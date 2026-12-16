@@ -55,8 +55,10 @@ RECORDER_MARGIN = 0.90
 # A plan meets demand at or below this fill, not the 45% starting fill.
 # When the booked week already ends higher, that end fill is the target.
 BACKLOG_TARGET_FRACTION = 0.30
-# A drop may stretch value-weighted latency by this much, and no more.
-LATENCY_SLACK = 1.1
+# A drop may stretch value-weighted latency by this fraction, and no more.
+# A --max-latency-hours budget replaces it.
+LATENCY_SLACK_FRACTION = 0.10
+LATENCY_SLACK = 1.0 + LATENCY_SLACK_FRACTION
 
 # Published by satellite-incident-replay. This tool does not recompute it.
 ACTUALLY_MISSING_BYTES = 1.06e9
@@ -119,7 +121,11 @@ def collects(
     return rows
 
 
-def assumption_lines() -> list[str]:
+def assumption_lines(
+    *,
+    backlog_target: float = BACKLOG_TARGET_FRACTION,
+    latency_slack: float = LATENCY_SLACK_FRACTION,
+) -> list[str]:
     """Sentences printed by ``gss assumptions`` and copied into the page footer."""
     customers = ", ".join(
         f"{name} value {value:.0f} deadline {deadline / 3600:.0f} h"
@@ -193,12 +199,12 @@ def assumption_lines() -> list[str]:
         (
             "The demand is the week's collects. A plan meets demand when the recorder "
             "ends the week at or below "
-            f"{BACKLOG_TARGET_FRACTION:.0%}, the operator's backlog target, not the "
+            f"{backlog_target:.0%}, the operator's backlog target, not the "
             "starting fill. Nothing may overflow. When the booked week already ends "
             "above that, the target for that spacecraft is the booked end fill. "
             "Passes are dropped only while the end fill stays at or below the target, "
             f"the peak stays under {RECORDER_MARGIN:.0%} of capacity, the missed count "
-            f"does not rise, and value-weighted latency stays within {LATENCY_SLACK - 1:.0%}. "
+            f"does not rise, and value-weighted latency stays within {latency_slack:.0%}. "
             "On-time is value-weighted. Customers rotate with the orbit "
             f"index: {customers}. Latency runs from the end of the collect to the "
             "playback that finishes it. Playback is earliest-deadline, not oldest-first. "
@@ -209,7 +215,9 @@ def assumption_lines() -> list[str]:
             "This repo plays back earliest-deadline-first; the fleet simulator compares "
             "oldest-first with value-first. The three are not interchangeable. "
             "A product whose deadline is after the week, and that is still aboard, is "
-            "pending. It is not counted as missed."
+            "pending. It is not counted as missed. "
+            f"--max-latency-hours replaces the {latency_slack:.0%} slack; "
+            "it is a budget, not an extra guard."
         ),
         (
             "S-band and X-band in this fixture are separate bookings. All 109 S-band "
