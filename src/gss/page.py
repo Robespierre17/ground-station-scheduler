@@ -126,10 +126,24 @@ def _tiles(report: Report) -> str:
     return f"<section class='tiles'>{rows}</section>"
 
 
+def _printed_delta(report: Report, plan: PlanScore, booked: PlanScore) -> float:
+    """Dollar gap to print.
+
+    The one-invoice bar uses the itemized invoice line, not a second
+    subtraction. Those two floats sit on a half-dollar and were rounding to
+    $857 on one Python and $858 on another.
+    """
+    if plan.key == "one-invoice":
+        for item in report.savings:
+            if item.key == "invoice":
+                return item.usd
+    return booked.cost_usd - plan.cost_usd
+
+
 def _chart(report: Report) -> str:
     booked = _by_key(report, "booked")
     shown = [plan for plan in report.plans if plan.key != "booked"]
-    deltas = [max(0.0, booked.cost_usd - plan.cost_usd) for plan in shown]
+    deltas = [max(0.0, _printed_delta(report, plan, booked)) for plan in shown]
     top = max(deltas) if deltas else 1.0
     top = top or 1.0
     width = 440
@@ -141,7 +155,7 @@ def _chart(report: Report) -> str:
     ]
     for index, plan in enumerate(shown):
         y = 8 + index * (bar_h + gap)
-        delta = booked.cost_usd - plan.cost_usd
+        delta = _printed_delta(report, plan, booked)
         length = max(2.0, (max(delta, 0.0) / top) * 180)
         color = "#1f6b3a" if plan.key == "recommended" else "#1e4d7b"
         parts.append(
