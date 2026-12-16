@@ -38,7 +38,7 @@ def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> N
 
     assert report.meets_demand
     assert round(booked.cost_usd) == 128_239
-    assert round(recommended.cost_usd) == 118_991
+    assert round(recommended.cost_usd) == 123_201
     assert round(invoice.cost_usd) == 127_381
     assert recommended.cost_usd < cadence.cost_usd < booked.cost_usd
     assert invoice.cost_usd < booked.cost_usd
@@ -54,15 +54,28 @@ def test_recommendation_beats_the_booked_week_on_cost_and_conflicts(report) -> N
     assert recommended.delivered_bytes < booked.delivered_bytes
     assert recommended.ontime_fraction > 0.9
     assert booked.ontime_fraction > 0.9
+    assert recommended.missed_count == booked.missed_count == 1
+    assert recommended.latency_seconds <= booked.latency_seconds * 1.1
     assert recommended.realized_bytes < recommended.delivered_bytes - 10e9
+    for sat in recommended.ends:
+        booked_end = next(item.end_bytes for item in booked.ends if item.name == sat.name)
+        # 30% of 384 GB, or the booked end when the week already finishes higher.
+        cap = max(booked_end, 0.30 * 384e9) + 1.5e8
+        assert sat.end_bytes <= cap
 
     gap = booked.cost_usd - recommended.cost_usd
     assert sum(item.usd for item in report.savings) == pytest.approx(gap, abs=1.0)
     cadence_line = next(item for item in report.savings if item.key == "cadence")
+    deferred = next(item for item in report.savings if item.key == "passes")
     assert "Not a network win" in cadence_line.detail
     assert cadence_line.usd > 3000
+    assert deferred.label == "Passes deferred, not saved"
+    assert "whenever it is downlinked" in deferred.detail
     assert report.duty_case is not None
-    assert report.duty_case.unbought_passes > 50
+    assert report.duty_case.recommended_ends
+    assert report.duty_case.unbought_passes > 20
+    assert "optimizer drops" in report.pair_test_note
+    assert "S-band cadence" in report.pair_test_note
     assert report.below_pair_test > 0
     assert "no AWS polar site" in report.aws_only_note
 
@@ -76,20 +89,29 @@ def test_decisions_name_the_tradeoffs(report) -> None:  # type: ignore[no-untype
     assert "published" in text
     assert "04:00Z" in text
     assert "S-band keeps" in text
+    assert "Aurora Agri" in text
+    assert "12:51Z" in text
+    assert "20:19Z" in text
+    assert "Troll 17:00Z" in text
+    assert "mid-Pacific" in text
     page = render_page(report)
     assert "1.06 GB" in page
     assert "25.33 GB" in page
     assert "earliest-deadline" in page
+    assert "backlog target" in page
+    assert "peak" in page
 
 
 def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-def]
     html = render_page(report)
     assert "viewport" in html
     assert "Recommended" in html
-    assert "$118,991" in html
+    assert "$123,201" in html
     assert "$128,239" in html
     assert "Command cadence" in html
-    assert "stay on the recorder" in html or "stay aboard" in html
+    assert "Passes deferred, not saved" in html
+    assert "left aboard" in html
+    assert "End fill" in html
     assert "Not a booking service" in html
     checked = Path("examples/helios-schedule.html").read_text(encoding="utf-8")
     assert checked == html

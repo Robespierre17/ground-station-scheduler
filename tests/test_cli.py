@@ -33,6 +33,7 @@ def test_summary_plan_and_assumptions(tmp_path: Path) -> None:
     assert assumptions.exit_code == 0
     assert "Punta Arenas" in assumptions.stdout
     assert "1.06 GB" in assumptions.stdout
+    assert "backlog target" in assumptions.stdout
 
     version = runner.invoke(app, ["--version"])
     assert version.exit_code == 0

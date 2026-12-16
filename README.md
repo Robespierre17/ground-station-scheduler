@@ -4,7 +4,7 @@ Live demo: https://robespierre17.github.io/ground-station-scheduler/
 
 Helios Imaging, 18-24 Jan 2027. `gss plan timeline.json` prices any gsda 1.1.0 file. This demo is the vendored week; [fixtures/helios-two-day.json](fixtures/helios-two-day.json) is a shorter one. Not a booking service.
 
-Recommended **$118,991** against booked **$128,239**. The gap is four lines: command cadence **$3,702** (an operator choice, not a network win); 20 passes **$4,686** for 113.36 GB at $41/GB, left on the recorder; one invoice **$858**; maintenance trim **$3**. Expected payload 3,816.16 GB against 3,920.73 GB. With hindsight (the AWS carrier-lock failure), recommended delivers 3,795 GB, booked 3,920 GB. Conflict 8 minutes to 0. On time 99%: 1 missed, 20 pending at week end against 15 booked. Latency 6.8 h against 5.5 h.
+Recommended **$123,201** against booked **$128,239**, of which **$475** is deferred downlink, **$858** is network choice, and **$3,702** is operator cadence. Maintenance trim is **$2.93**. Expected payload 3,915.26 GB against 3,920.73 GB, with 5.47 GB of backlog left aboard that booked would have cleared. With hindsight (the AWS carrier-lock failure), recommended delivers 3,894 GB, booked 3,920 GB. Conflict 8 minutes to 0. On time 99%: 1 missed, 16 pending at week end against 15 booked. Latency 5.6 h against 5.5 h.
 
 ## Run it
 

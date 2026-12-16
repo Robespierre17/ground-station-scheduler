@@ -52,6 +52,11 @@ PRIOR_DEADLINE_S = 72 * 3600.0
 
 # Drop passes only while the recorder stays under this fraction of capacity.
 RECORDER_MARGIN = 0.90
+# A plan meets demand at or below this fill, not the 45% starting fill.
+# When the booked week already ends higher, that end fill is the target.
+BACKLOG_TARGET_FRACTION = 0.30
+# A drop may stretch value-weighted latency by this much, and no more.
+LATENCY_SLACK = 1.1
 
 # Published by satellite-incident-replay. This tool does not recompute it.
 ACTUALLY_MISSING_BYTES = 1.06e9
@@ -186,11 +191,15 @@ def assumption_lines() -> list[str]:
             f"{REMAINDER_MIN_S:.0f} s would remain."
         ),
         (
-            "The demand is the week's collects. A plan meets it when nothing overflows "
-            "the recorder and the fill at the end of the week is no higher than the "
-            f"starting fill. Passes are dropped only while that stays true, the peak "
-            f"stays under {RECORDER_MARGIN:.0%} of capacity, and on-time value does "
-            "not fall. On-time is value-weighted. Customers rotate with the orbit "
+            "The demand is the week's collects. A plan meets demand when the recorder "
+            "ends the week at or below "
+            f"{BACKLOG_TARGET_FRACTION:.0%}, the operator's backlog target, not the "
+            "starting fill. Nothing may overflow. When the booked week already ends "
+            "above that, the target for that spacecraft is the booked end fill. "
+            "Passes are dropped only while the end fill stays at or below the target, "
+            f"the peak stays under {RECORDER_MARGIN:.0%} of capacity, the missed count "
+            f"does not rise, and value-weighted latency stays within {LATENCY_SLACK - 1:.0%}. "
+            "On-time is value-weighted. Customers rotate with the orbit "
             f"index: {customers}. Latency runs from the end of the collect to the "
             "playback that finishes it. Playback is earliest-deadline, not oldest-first. "
             f"The {INITIAL_FILL_FRACTION:.0%} initial fill is the replay's prior-orbit "
@@ -224,8 +233,8 @@ def assumption_lines() -> list[str]:
             "One invoice keeps a single commercial provider on each visibility and "
             "still buys every pass, including the Troll conflict. S-band cadence keeps "
             "every X-band contact and thins only command passes. The recommendation "
-            "does all three, moves the conflict onto the free dish, and leaves short "
-            "passes unbought while the recorder still ends at or below its start. "
+            "does all three, moves the conflict onto the free dish, and leaves a pass "
+            "unbought only while the recorder still ends at or below the backlog target. "
             "AWS alone is a footnote: this timeline has no AWS polar site. "
             "The search is greedy. It is not a claim of a global optimum. "
             "A collect duty below 1 scales the imaging volume and is a second scenario, "

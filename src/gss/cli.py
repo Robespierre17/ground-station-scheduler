@@ -128,6 +128,13 @@ def _print(report: Report) -> None:
         f"  Missed / pending    {booked.missed_count}/{booked.pending_count} -> "
         f"{recommended.missed_count}/{recommended.pending_count}"
     )
+    for sat in recommended.ends:
+        booked_sat = next(item for item in booked.ends if item.name == sat.name)
+        typer.echo(
+            f"  {sat.name} end/peak  "
+            f"{gb(booked_sat.end_bytes)}/{gb(booked_sat.peak_bytes)} -> "
+            f"{gb(sat.end_bytes)}/{gb(sat.peak_bytes)}"
+        )
     typer.echo(
         f"  With hindsight      {gb(booked.realized_bytes)} -> {gb(recommended.realized_bytes)}"
     )

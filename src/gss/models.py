@@ -133,12 +133,25 @@ class Plan:
 
 
 class SatEnd(BaseModel):
-    """Recorder fill for one spacecraft at the end of the week."""
+    """Recorder fill for one spacecraft."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     end_bytes: float
+    peak_bytes: float
+
+
+class MissedCollect(BaseModel):
+    """A product whose deadline fell inside the week and was not met."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    satellite_name: str
+    customer_id: str
+    collected_at: datetime
+    deadline: datetime
+    delivered_at: datetime | None = None
 
 
 class PlanScore(BaseModel):
@@ -166,6 +179,7 @@ class PlanScore(BaseModel):
     end_bytes: float
     realized_bytes: float
     ends: list[SatEnd]
+    misses: list[MissedCollect] = Field(default_factory=list)
 
 
 class Saving(BaseModel):
@@ -196,6 +210,8 @@ class DutyCase(BaseModel):
     booked_ontime_fraction: float
     recommended_ontime_fraction: float
     latency_cap_hours: float | None = None
+    booked_ends: list[SatEnd] = Field(default_factory=list)
+    recommended_ends: list[SatEnd] = Field(default_factory=list)
 
 
 class Accounted(BaseModel):
@@ -227,6 +243,7 @@ class Report(BaseModel):
     savings: list[Saving]
     below_pair_test: int
     pair_test_unbought: int
+    pair_test_note: str
     aws_only_note: str
     duty_case: DutyCase | None = None
     duty_capped: DutyCase | None = None
