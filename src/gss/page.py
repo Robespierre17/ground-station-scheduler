@@ -1,7 +1,8 @@
-"""Self-contained HTML story for the Helios week.
+"""Static product page for reserving ground station passes.
 
-The page is static. Every figure is formatted from the report. Type is a
-system stack, so the hero does not reflow when the network is down.
+Every figure is formatted from the report. Type is a system stack, so the
+layout does not depend on a font CDN. Tabs and the reservation cart run in
+the browser from data attributes on the generated markup.
 """
 
 from __future__ import annotations
@@ -10,110 +11,112 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
-from gss.formatutil import gb, hours, minutes_label, money, percent
-from gss.models import DutyCase, PassWindow, PlanScore, Report
+from gss.formatutil import cents, gb, hours, minutes_label, money, percent
+from gss.models import DutyCase, PassWindow, PlanScore, Report, Saving
+
+_KEY = frozenset({"conflict", "switched", "deferred"})
+_DECISION = {
+    "reserved": "Reserved",
+    "switched": "Switched network",
+    "conflict": "Conflict resolved",
+    "dropped": "Dropped",
+    "deferred": "Deferred",
+}
 
 _CSS = """
 :root {
-  color-scheme: dark;
-  --bg: #07090f;
-  --bg-2: #10151f;
-  --line: rgba(232, 238, 247, 0.12);
-  --text: #e8eef7;
-  --muted: #93a0b5;
-  --accent: #7ee0ff;
-  --accent-dim: rgba(126, 224, 255, 0.14);
-  --warn: #e7c27a;
+  color-scheme: light;
+  --bg: #f4f6f8;
+  --card: #fff;
+  --ink: #172033;
+  --muted: #5c6b80;
+  --line: #d9e0ea;
+  --accent: #0b6bcb;
+  --accent-soft: #e8f2fc;
+  --good: #0f7a4a;
+  --good-soft: #e7f6ee;
+  --warn: #9a6700;
+  --warn-soft: #fff6df;
+  --drop: #5c6b80;
+  --drop-soft: #eef1f5;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; overflow-x: clip; }
 body {
-  background:
-    radial-gradient(900px 420px at 100% -10%, rgba(126, 224, 255, 0.16), transparent 55%),
-    radial-gradient(700px 380px at -20% 8%, rgba(126, 224, 255, 0.08), transparent 50%),
-    var(--bg);
-  color: var(--text);
+  background: var(--bg); color: var(--ink);
   font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  line-height: 1.5;
-  font-size: 1rem;
+  line-height: 1.45; font-size: 0.98rem;
 }
-main { max-width: 68rem; margin: 0 auto; padding: 1.25rem 1.1rem 3rem; }
-a { color: var(--accent); }
-h1, h2, h3, p { overflow-wrap: break-word; }
-h3 { margin: 0.2rem 0 0.25rem; font-size: 1rem; }
-h1 { font-size: clamp(1.85rem, 7vw, 3.4rem); line-height: 1.08; letter-spacing: -0.03em;
-  font-weight: 640; margin: 0.35rem 0 0.7rem; }
-h2 { font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -0.02em; margin: 0 0 0.45rem; font-weight: 620; }
-.kicker { margin: 0; letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.72rem;
-  color: var(--accent); font-weight: 650; }
-.lede { color: var(--muted); font-size: 1.05rem; max-width: 38rem; margin: 0; }
-.hero { padding: 1.2rem 0 1.6rem; animation: rise 0.7s ease both; }
-.hero-grid { display: grid; gap: 1.25rem; }
-.saved { margin: 1.1rem 0 0.2rem; }
-.saved b { display: block; font-size: clamp(2.7rem, 12vw, 4.6rem); letter-spacing: -0.04em;
-  line-height: 0.95; font-weight: 680; color: var(--accent); }
-.saved span { color: var(--muted); }
-.pair { margin: 0.2rem 0 0; color: var(--text); }
-.micro { display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; margin: 1rem 0 0; padding: 0; list-style: none; }
-.micro li, .card, .step, .budget, .cred {
-  background: rgba(16, 21, 31, 0.86); border: 1px solid var(--line); border-radius: 14px;
+button, select, input { font: inherit; color: inherit; }
+.nums, .price, .rail b, .card .when { font-variant-numeric: tabular-nums; }
+.appbar {
+  background: var(--card); border-bottom: 1px solid var(--line);
+  padding: 0.75rem 1rem 0.55rem;
 }
-.micro li { padding: 0.7rem 0.75rem; }
-.micro b { display: block; font-size: 1.15rem; }
-.micro span, .card p, .step p, .fine { color: var(--muted); font-size: 0.88rem; }
-.budget { padding: 0.9rem 1rem; }
-.budget b { color: var(--warn); font-size: 1.35rem; letter-spacing: -0.02em; }
-section { margin: 2.2rem 0; }
-.cards, .steps { display: grid; gap: 0.7rem; }
-.card, .step { padding: 0.95rem 1rem; }
-.step em { font-style: normal; color: var(--accent); font-weight: 650; letter-spacing: 0.08em; font-size: 0.75rem; }
-.compare { display: grid; gap: 0.35rem; margin-top: 1rem; }
-.row, .head { display: grid; grid-template-columns: 1.15fr 0.9fr 1fr; gap: 0.35rem;
-  align-items: baseline; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
-.head { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
-.row b { font-weight: 620; }
-.dim { color: var(--muted); }
-figure { margin: 1rem 0 0; }
+.brand-row, .tabs, .filters, .meta, .rail-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.brand { font-weight: 700; letter-spacing: -0.02em; margin-right: 0.3rem; }
+.pill, .badge {
+  display: inline-block; border-radius: 999px; padding: 0.12rem 0.5rem;
+  font-size: 0.75rem; border: 1px solid var(--line); background: #f8fafc; max-width: 100%;
+}
+.tabs { margin-top: 0.45rem; }
+.tabs button, .scenario, .filters button, .rail-actions button, .sell button {
+  border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 0.4rem 0.65rem;
+}
+.tabs button.on, .scenario.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+main { max-width: 72rem; margin: 0 auto; padding: 0.8rem 0.85rem 2rem; }
+.panel { display: none; }
+.panel.active { display: block; }
+.layout { display: grid; gap: 0.75rem; }
+.filters select { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 0.35rem 0.4rem; max-width: 100%; }
+.rail, .card, .station, .cred, details {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+}
+.rail, .station, .cred { padding: 0.8rem 0.85rem; }
+.rail { order: -1; }
+.rail h2 { margin: 0.15rem 0; font-size: 1.7rem; letter-spacing: -0.03em; }
+.kicker { margin: 0; color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.fine, .note, figcaption { color: var(--muted); font-size: 0.86rem; }
+.split { margin: 0.4rem 0; padding: 0; list-style: none; }
+.split li { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.15rem 0; }
+.sla { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; margin: 0.5rem 0; }
+.sla div { background: #f8fafc; border-radius: 8px; padding: 0.35rem 0.45rem; }
+.sla b { display: block; }
+.alert { border-radius: 8px; padding: 0.45rem 0.55rem; margin: 0.35rem 0; background: var(--warn-soft); color: #6b4a00; }
+.confirm { border-radius: 8px; padding: 0.45rem 0.55rem; background: var(--good-soft); color: var(--good); }
+.card { padding: 0.7rem 0.75rem; margin: 0.4rem 0; }
+.card.show { display: block; }
+.card { display: none; }
+.card h3 { margin: 0.15rem 0; font-size: 1rem; }
+.badge.reserved { background: var(--good-soft); color: var(--good); border-color: transparent; }
+.badge.switched, .badge.conflict { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.badge.deferred { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.badge.dropped { background: var(--drop-soft); color: var(--drop); border-color: transparent; }
+.badge.net-ksat { background: #e7f6ee; color: #0f7a4a; border-color: transparent; }
+.badge.net-aws { background: #fff4e5; color: #9a4d00; border-color: transparent; }
+.tick { display: flex; gap: 0.4rem; align-items: center; font-size: 0.85rem; color: var(--muted); }
 svg { width: 100%; height: auto; display: block; }
-figcaption, .note { color: var(--muted); font-size: 0.88rem; }
-.legend { display: flex; flex-wrap: wrap; gap: 0.7rem 1rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }
-.legend i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.35rem; }
-.cred { padding: 0.9rem 1rem; margin-top: 0.7rem; }
-details { border: 1px solid var(--line); border-radius: 14px; background: rgba(16, 21, 31, 0.72); margin-top: 0.7rem; }
-summary { cursor: pointer; padding: 0.85rem 1rem; font-weight: 600; }
-details .inner { padding: 0 1rem 1rem; color: var(--muted); }
-details li { margin: 0.4rem 0; }
-footer { display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; margin-top: 2rem; padding-top: 1rem;
-  border-top: 1px solid var(--line); color: var(--muted); }
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) {
-  .hero { animation: none; }
-}
-@media (min-width: 800px) {
-  main { padding: 2rem 1.5rem 4rem; }
-  .hero-grid { grid-template-columns: 1.35fr 0.8fr; align-items: end; }
-  .cards { grid-template-columns: 1fr 1fr 1fr; }
-  .steps { grid-template-columns: 1fr 1fr 1fr 1fr; }
-  .micro { grid-template-columns: 1fr 1fr 1fr; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.7rem; list-style: none; padding: 0; margin: 0.4rem 0; }
+.legend i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 99px; margin-right: 0.3rem; vertical-align: -1px; }
+details summary { cursor: pointer; padding: 0.75rem 0.85rem; font-weight: 650; }
+details .inner { padding: 0 0.85rem 0.9rem; color: var(--muted); }
+.sell-grid, .stations { display: grid; gap: 0.6rem; }
+.sell label { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 0.35rem; }
+.sell input, .sell select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem; }
+h2.section { font-size: 1.25rem; margin: 0.2rem 0 0.45rem; }
+@media (min-width: 960px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 22rem; align-items: start; }
+  .rail { order: 0; position: sticky; top: 0.6rem; }
+  .stations { grid-template-columns: 1fr 1fr; }
 }
 """
 
 
 def render_page(report: Report) -> str:
-    """Return one HTML document for a phone or a laptop."""
-    title = f"{report.operator}, across networks"
-    body = "\n".join(
-        [
-            _hero(report),
-            _problem(),
-            _steps(),
-            _results(report),
-            _picture(report),
-            _credibility(report),
-            _method(report),
-            _footer(report),
-        ]
-    )
+    """Return the product page for a phone or a laptop."""
+    title = "Ground station scheduler"
+    body = "\n".join([_appbar(report), _book(report), _map_tab(report), _sell(report)])
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -123,9 +126,8 @@ def render_page(report: Report) -> str:
 <style>{_CSS}</style>
 </head>
 <body>
-<main>
 {body}
-</main>
+<script>{_script()}</script>
 </body>
 </html>
 """
@@ -138,249 +140,33 @@ def _by_key(report: Report, key: str) -> PlanScore:
     raise KeyError(key)
 
 
-def _hero(report: Report) -> str:
-    booked = _by_key(report, "booked")
-    recommended = _by_key(report, "recommended")
-    cap = report.duty_capped
-    nominal_gap = booked.cost_usd - recommended.cost_usd
-    network = _network_decision(report)
-    if cap is not None and cap.latency_cap_hours is not None:
-        saved = cap.booked_cost_usd - cap.recommended_cost_usd
-        headline = money(saved)
-        stand = (
-            f"Same bookings, {cap.duty:.0%} imaging, "
-            f"a {cap.latency_cap_hours:.0f} h latency budget. "
-            f"{money(cap.recommended_cost_usd)} against {money(cap.booked_cost_usd)}."
-        )
-    else:
-        headline = money(nominal_gap)
-        stand = (
-            f"{money(recommended.cost_usd)} recommended against {money(booked.cost_usd)} booked."
-        )
-    nominal = (
-        f"{money(network)} network decision on a week with no spare passes; "
-        f"{money(nominal_gap)} total gap including cadence and deferral. "
-        f"Payload {gb(recommended.delivered_bytes, places=0)} against "
-        f"{gb(booked.delivered_bytes, places=0)}."
-    )
-    return (
-        "<header class='hero'><div class='hero-grid'><div>"
-        "<p class='kicker'>Ground station scheduler</p>"
-        "<h1>Buy the passes the recorder actually needs.</h1>"
-        f"<p class='lede'>The week shown is {escape(report.operator)}, "
-        f"{escape(report.week_label)}. An independent optimizer across every "
-        "network in the timeline, AWS Ground Station and KSAT among them. "
-        "Not a booking service, and not owned by one provider.</p>"
-        f"<p class='saved'><b>{escape(headline)}</b><span>saved</span></p>"
-        f"<p class='pair'>{escape(stand)}</p>"
-        f"<p class='note'>{escape(nominal)}</p>"
-        "</div>"
-        f"{_budget(report)}"
-        "</div></header>"
-    )
+def _net(provider: str) -> str:
+    if provider == "aws-ground-station":
+        return "AWS"
+    if provider == "ksat":
+        return "KSAT"
+    return provider
 
 
-def _network_decision(report: Report) -> float:
-    for label, usd, _color in _gap_segments(report):
-        if label == "Network decision":
-            return usd
-    return 0.0
+def _band(band: str) -> str:
+    if band == "X":
+        return "X-band"
+    if band == "S":
+        return "S-band"
+    return band
 
 
-def _budget(report: Report) -> str:
-    cap = report.duty_capped
-    if cap is None or cap.latency_cap_hours is None:
-        return ""
-    recommended_on = percent(cap.recommended_ontime_fraction)
-    booked_on = percent(cap.booked_ontime_fraction)
-    ontime = (
-        f"on time {recommended_on}"
-        if recommended_on == booked_on
-        else f"on time {recommended_on} against {booked_on}"
-    )
-    return (
-        "<aside class='budget'>"
-        f"<p class='kicker'>{cap.duty:.0%} imaging · {cap.latency_cap_hours:.0f} h latency budget</p>"
-        f"<p>latency {escape(hours(cap.recommended_latency_seconds))} against "
-        f"{escape(hours(cap.booked_latency_seconds))} booked, {escape(ontime)}</p>"
-        f"<p class='fine'>{escape(money(cap.recommended_cost_usd))} against "
-        f"{escape(money(cap.booked_cost_usd))}. The optimizer spends down to the "
-        "latency budget.</p>"
-        "</aside>"
-    )
+def _when(offer: PassWindow) -> str:
+    if offer.aos.date() == offer.los.date():
+        return f"{offer.aos:%d %b %H:%MZ}-{offer.los:%H:%MZ}"
+    return f"{offer.aos:%d %b %H:%MZ}-{offer.los:%d %b %H:%MZ}"
 
 
-def _problem() -> str:
-    cards = [
-        (
-            "Booked by habit",
-            "An operator books a command contact every few hours and every payload pass "
-            "the week offers, because nothing tells them which ones the recorder needs.",
-        ),
-        (
-            "No view across them",
-            "AWS and KSAT price the same sky differently. Nothing in the middle "
-            "keeps one invoice and drops the other.",
-        ),
-        (
-            "The recorder pays for it",
-            "Bytes the spacecraft cannot hold, and gaps no antenna covers, "
-            "are not visible on a single network's screen.",
-        ),
-    ]
-    body = "".join(
-        f"<article class='card'><h3>{escape(title)}</h3><p>{escape(text)}</p></article>"
-        for title, text in cards
-    )
-    return (
-        "<section>"
-        "<p class='kicker'>The problem</p>"
-        "<h2>Networks do not optimize each other.</h2>"
-        "<p class='lede'>Operators overpay, and they keep contacts that do not change what gets down.</p>"
-        f"<div class='cards'>{body}</div>"
-        "</section>"
-    )
-
-
-def _steps() -> str:
-    rows = [
-        ("01", "Ingest", "Every pass and each network's rate card, from one timeline."),
-        ("02", "Model", "Imaging onto the recorder, playback off it, earliest deadline first."),
-        ("03", "Choose", "The cheapest set that holds the backlog target and the latency budget."),
-        ("04", "Show", "The booked week beside the recommendation, with the dollars split."),
-    ]
-    body = "".join(
-        f"<article class='step'><em>{escape(num)}</em><h3>{escape(title)}</h3>"
-        f"<p>{escape(text)}</p></article>"
-        for num, title, text in rows
-    )
-    return (
-        "<section>"
-        "<p class='kicker'>How it works</p>"
-        "<h2>Four steps, one recorder.</h2>"
-        f"<div class='steps'>{body}</div>"
-        "</section>"
-    )
-
-
-def _results(report: Report) -> str:
-    booked = _by_key(report, "booked")
-    recommended = _by_key(report, "recommended")
-    rows = [
-        ("Cost", money(booked.cost_usd), money(recommended.cost_usd)),
-        ("Payload", gb(booked.delivered_bytes), gb(recommended.delivered_bytes)),
-        ("On time", percent(booked.ontime_fraction), percent(recommended.ontime_fraction)),
-        ("Latency", hours(booked.latency_seconds), hours(recommended.latency_seconds)),
-    ]
-    body = "".join(
-        f"<div class='row'><span>{escape(label)}</span>"
-        f"<span class='dim'>{escape(left)}</span><b>{escape(right)}</b></div>"
-        for label, left, right in rows
-    )
-    ends = _end_line(booked, recommended)
-    return (
-        "<section>"
-        "<p class='kicker'>Results</p>"
-        "<h2>The same week, priced once.</h2>"
-        "<div class='compare'>"
-        "<div class='head'><span></span><span>Booked</span><span>Recommended</span></div>"
-        f"{body}</div>"
-        f"<p class='note'>{escape(_rescue(report))}</p>"
-        f"<p class='note'>End fill {escape(ends)}. "
-        f"Recommended peak {escape(gb(recommended.peak_bytes))}, "
-        f"booked peak {escape(gb(booked.peak_bytes))}.</p>"
-        f"{_stack(report)}"
-        "</section>"
-    )
-
-
-def _end_line(booked: PlanScore, recommended: PlanScore) -> str:
-    bits: list[str] = []
-    for sat in recommended.ends:
-        other = next(item for item in booked.ends if item.name == sat.name)
-        bits.append(f"{sat.name} {gb(sat.end_bytes)} against {gb(other.end_bytes)} booked")
-    return ", ".join(bits)
-
-
-def _as_shown(amount: float) -> Decimal:
-    """The dollars ``money`` will print, so grouped lines add up on the page."""
-    cents = Decimal(f"{abs(amount):.6f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if cents >= 100:
-        cents = cents.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    return cents
-
-
-def _gap_segments(report: Report) -> list[tuple[str, float, str]]:
-    by = {item.key: item for item in report.savings}
-    if any(key in by for key in ("cadence", "passes", "invoice", "trim")):
-        rows: list[tuple[str, float, str]] = []
-        if "cadence" in by:
-            rows.append((by["cadence"].label, float(_as_shown(by["cadence"].usd)), "#8b93a7"))
-        if "passes" in by:
-            rows.append((by["passes"].label, float(_as_shown(by["passes"].usd)), "#e7c27a"))
-        shown = [_as_shown(by[key].usd) for key in ("invoice", "trim") if key in by]
-        network = float(sum(shown, Decimal(0)))
-        if network > 0:
-            rows.append(("Network decision", network, "#7ee0ff"))
-        return [(label, usd, color) for label, usd, color in rows if usd > 0]
-    palette = ("#8b93a7", "#e7c27a", "#7ee0ff", "#9a9386")
-    return [
-        (item.label, float(_as_shown(item.usd)), palette[index % len(palette)])
-        for index, item in enumerate(report.savings)
-        if item.usd > 0
-    ]
-
-
-def _stack(report: Report) -> str:
-    parts = _gap_segments(report)
-    if not parts:
-        return ""
-    total = sum(usd for _label, usd, _color in parts)
-    width = 640
-    height = 86
-    x = 0.0
-    shapes: list[str] = []
-    for label, usd, color in parts:
-        span = (usd / total) * width if total else 0.0
-        shapes.append(
-            f'<rect x="{x:.1f}" y="18" width="{max(span, 0.5):.1f}" height="28" rx="4" fill="{color}">'
-            f"<title>{escape(label)} {escape(money(usd))}</title></rect>"
-        )
-        x += span
-    legend = "".join(
-        f"<li><i style='background:{color}'></i>{escape(label)}, {escape(money(usd))}</li>"
-        for label, usd, color in parts
-    )
-    booked = _by_key(report, "booked")
-    recommended = _by_key(report, "recommended")
-    gap = booked.cost_usd - recommended.cost_usd
-    return (
-        "<figure>"
-        f'<svg viewBox="0 0 {width} {height}" role="img" '
-        f'aria-label="Split of {escape(money(gap))}">' + "".join(shapes) + "</svg>"
-        f"<figcaption>Of the {escape(money(gap))} gap. "
-        "Command cadence is an operator choice, not a network win.</figcaption>"
-        f"<ul class='legend'>{legend}</ul>"
-        "</figure>"
-    )
-
-
-def _rescue(report: Report) -> str:
-    """Conflict minutes, and the bytes the move keeps on the air."""
-    booked = _by_key(report, "booked")
-    recommended = _by_key(report, "recommended")
-    left = _whole_minutes(booked.conflict_seconds)
-    right = _whole_minutes(recommended.conflict_seconds)
-    rescued = ""
-    for text in report.decisions:
-        if "would lose" in text and "GB" in text:
-            start = text.index("would lose ") + len("would lose ")
-            rescued = text[start:].split(" during", 1)[0]
-            break
-    line = f"{left} → {right} minutes conflict"
-    if rescued:
-        line = f"{line}, {rescued} rescued"
-    return line
+def _minutes(seconds: float) -> str:
+    minutes = seconds / 60.0
+    if abs(minutes - round(minutes)) < 0.05:
+        return f"{round(minutes)} min"
+    return f"{minutes:.1f} min"
 
 
 def _whole_minutes(seconds: float) -> str:
@@ -390,20 +176,453 @@ def _whole_minutes(seconds: float) -> str:
     return f"{minutes:.1f}"
 
 
-def _picture(report: Report) -> str:
-    windows = report.windows
-    if len(windows) < 2:
+def _rate(usd_per_min: float) -> str:
+    shown = money(usd_per_min)
+    if shown.endswith(".00"):
+        shown = shown[:-3]
+    return f"{shown}/min"
+
+
+def _as_shown(amount: float) -> Decimal:
+    """The dollars ``money`` will print, so grouped lines add up on the page."""
+    cents_value = Decimal(f"{abs(amount):.6f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if cents_value >= 100:
+        cents_value = cents_value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return cents_value
+
+
+def _segments(savings: list[Saving]) -> list[tuple[str, float, str]]:
+    by = {item.key: item for item in savings}
+    if any(key in by for key in ("cadence", "passes", "invoice", "trim")):
+        rows: list[tuple[str, float, str]] = []
+        if "cadence" in by:
+            rows.append((by["cadence"].label, float(_as_shown(by["cadence"].usd)), "#8b93a7"))
+        if "passes" in by and by["passes"].usd > 0:
+            rows.append((by["passes"].label, float(_as_shown(by["passes"].usd)), "#c47d12"))
+        shown = [_as_shown(by[key].usd) for key in ("invoice", "trim") if key in by]
+        network = float(sum(shown, Decimal(0)))
+        if network > 0:
+            rows.append(("Network decision", network, "#0b6bcb"))
+        return rows
+    return [(item.label, float(_as_shown(item.usd)), "#0b6bcb") for item in savings if item.usd > 0]
+
+
+def _network_usd(savings: list[Saving]) -> float:
+    for label, usd, _color in _segments(savings):
+        if label == "Network decision":
+            return usd
+    return 0.0
+
+
+def _lookahead(windows: list[PassWindow]) -> str:
+    if not windows:
         return ""
-    chart, note = _pass_map(windows)
+    days = {item.aos.date() for item in windows}
+    return f"{len(days)}-day lookahead"
+
+
+def _sats(windows: list[PassWindow]) -> str:
+    names = sorted({item.satellite_name for item in windows})
+    return " & ".join(names)
+
+
+def _appbar(report: Report) -> str:
+    windows = report.windows
+    pill = f"{report.operator} · {_sats(windows)} · {report.week_label} · {_lookahead(windows)}"
     return (
-        "<section>"
-        "<p class='kicker'>One picture</p>"
-        "<h2>Every booked pass, and which ones stay.</h2>"
-        "<p class='lede'>One row per site, across the week. A filled dot is still bought. "
-        "A hollow dot is left unbought.</p>"
-        f"{chart}"
-        f"<p class='note'>{escape(note)}</p>"
+        "<header class='appbar'>"
+        "<div class='brand-row'>"
+        "<span class='brand'>Ground station scheduler</span>"
+        f"<span class='pill'>{escape(pill)}</span>"
+        "</div>"
+        "<nav class='tabs' aria-label='Workspace'>"
+        "<button type='button' data-tab='book' class='on'>Book Passes</button>"
+        "<button type='button' data-tab='map'>Pass Map</button>"
+        "<button type='button' data-tab='sell'>Sell Capacity</button>"
+        "</nav>"
+        "</header>"
+    )
+
+
+def _book(report: Report) -> str:
+    feeds = _feed(report, "nominal")
+    rails = _rail(report, "nominal")
+    if report.duty_capped is not None:
+        feeds = _feed(report, "budget") + feeds
+        rails = _rail(report, "budget") + rails
+    return (
+        "<section class='panel active' data-panel='book' id='book'>"
+        f"{_filters(report)}"
+        f"<div class='layout'><div class='feed'>{feeds}</div>{rails}</div>"
         "</section>"
+    )
+
+
+def _filters(report: Report) -> str:
+    windows = report.windows
+    sats = sorted({item.satellite_name for item in windows})
+    nets = sorted({_net(item.provider) for item in windows})
+    sat_opts = "".join(f"<option value='{escape(name)}'>{escape(name)}</option>" for name in sats)
+    net_opts = "".join(f"<option value='{escape(name)}'>{escape(name)}</option>" for name in nets)
+    budget = ""
+    if report.duty_capped is not None:
+        budget = _scenario_button(report, "budget", True)
+    nominal_on = report.duty_capped is None
+    return (
+        "<div class='filters'>"
+        f"{budget}{_scenario_button(report, 'nominal', nominal_on)}"
+        f"<select id='f-sat' aria-label='Spacecraft'><option value='all'>All spacecraft</option>{sat_opts}</select>"
+        "<select id='f-band' aria-label='Band'><option value='all'>All bands</option>"
+        "<option value='X'>X-band</option><option value='S'>S-band</option></select>"
+        f"<select id='f-net' aria-label='Network'><option value='all'>All networks</option>{net_opts}</select>"
+        "<select id='f-view' aria-label='View'><option value='key'>Key decisions</option>"
+        "<option value='all'>All passes</option>"
+        "<option value='switched'>Switched / Saved</option>"
+        "<option value='dropped'>Dropped</option></select>"
+        "</div>"
+    )
+
+
+def _scenario_button(report: Report, scenario: str, active: bool) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    cap = report.duty_capped
+    if scenario == "budget" and cap is not None and cap.latency_cap_hours is not None:
+        saved = cap.booked_cost_usd - cap.recommended_cost_usd
+        label = (
+            f"{cap.duty:.0%} imaging · {cap.latency_cap_hours:.0f} h latency budget · "
+            f"{money(cap.recommended_cost_usd)} vs {money(cap.booked_cost_usd)} · "
+            f"{money(saved)} saved"
+        )
+    else:
+        gap = booked.cost_usd - recommended.cost_usd
+        label = (
+            f"Nominal week · 100% imaging · {money(recommended.cost_usd)} vs "
+            f"{money(booked.cost_usd)} · {money(gap)} gap"
+        )
+    klass = "scenario on" if active else "scenario"
+    return (
+        f"<button type='button' class='{klass}' data-scenario='{scenario}'>{escape(label)}</button>"
+    )
+
+
+def _rail(report: Report, scenario: str) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    cap = report.duty_capped
+    hidden = " hidden" if scenario == "nominal" and cap is not None else ""
+    if scenario == "budget" and cap is not None:
+        plan_cost = cap.recommended_cost_usd
+        book_cost = cap.booked_cost_usd
+        passes = cap.recommended_passes
+        ontime = _ontime_short(cap.recommended_ontime_fraction, cap.booked_ontime_fraction)
+        latency = (
+            f"latency {hours(cap.recommended_latency_seconds)} against "
+            f"{hours(cap.booked_latency_seconds)} booked, on time {ontime}"
+        )
+        payload = (
+            f"{gb(cap.recommended_delivered_bytes, places=0)} / "
+            f"{gb(cap.booked_delivered_bytes, places=0)}"
+        )
+        savings = cap.savings
+        windows = cap.windows
+        conflict_booked = cap.booked_conflict_seconds
+        conflict_plan = cap.recommended_conflict_seconds
+    else:
+        plan_cost = recommended.cost_usd
+        book_cost = booked.cost_usd
+        passes = recommended.passes
+        latency = (
+            f"latency {hours(recommended.latency_seconds)} against "
+            f"{hours(booked.latency_seconds)} booked, on time "
+            f"{_ontime_short(recommended.ontime_fraction, booked.ontime_fraction)}"
+        )
+        ontime = _ontime_short(recommended.ontime_fraction, booked.ontime_fraction)
+        payload = (
+            f"{gb(recommended.delivered_bytes, places=0)} / {gb(booked.delivered_bytes, places=0)}"
+        )
+        savings = report.savings
+        windows = report.windows
+        conflict_booked = booked.conflict_seconds
+        conflict_plan = recommended.conflict_seconds
+    split = "".join(
+        f"<li><span>{escape(label)}</span><span class='nums'>{escape(money(usd))}</span></li>"
+        for label, usd, _color in _segments(savings)
+    )
+    return (
+        f"<aside class='rail' data-rail='{scenario}' data-mode='plan' "
+        f"data-official='{escape(money(plan_cost))}' data-booked='{escape(money(book_cost))}'"
+        f"{hidden}>"
+        "<p class='kicker'>Weekly reservation</p>"
+        f"<h2 class='price' data-total>{escape(money(plan_cost))}</h2>"
+        f"<p class='fine'>Booked baseline <span class='nums'>{escape(money(book_cost))}</span>. "
+        f"Savings <span class='nums'>{escape(money(book_cost - plan_cost))}</span>.</p>"
+        f"<p class='badge' data-modified hidden>Modified demo selection</p>"
+        f"<ul class='split'>{split}</ul>"
+        "<div class='sla'>"
+        f"<div><span class='fine'>Latency</span><b class='nums'>{escape(latency)}</b></div>"
+        f"<div><span class='fine'>On time</span><b class='nums'>{escape(ontime)}</b></div>"
+        f"<div><span class='fine'>Payload</span><b class='nums'>{escape(payload)}</b></div>"
+        f"<div><span class='fine'>Passes reserved</span><b class='nums'>{passes}</b></div>"
+        "</div>"
+        f"{_alerts(report, windows, conflict_booked, conflict_plan)}"
+        "<div class='rail-actions'>"
+        "<button type='button' data-reserve>Reserve Week Plan</button>"
+        "<button type='button' data-compare>Compare Booked</button>"
+        "<button type='button' data-reset>Reset to Optimized</button>"
+        "</div>"
+        "<p class='confirm' data-confirm hidden>Demo only. No pass was reserved with a network.</p>"
+        "</aside>"
+    )
+
+
+def _ontime_short(recommended: float, booked: float) -> str:
+    left = percent(recommended)
+    right = percent(booked)
+    if left == right:
+        return left
+    return f"{left} vs {right}"
+
+
+def _alerts(
+    report: Report,
+    windows: list[PassWindow],
+    booked_conflict: float,
+    plan_conflict: float,
+) -> str:
+    bits: list[str] = []
+    moves = [item for item in windows if item.moved_to]
+    rescued = _rescued_gb(report)
+    if moves:
+        move = moves[0]
+        bits.append(
+            "Troll conflict resolved. "
+            f"{move.station_label} → {move.moved_to}, "
+            f"{_whole_minutes(booked_conflict)} → {_whole_minutes(plan_conflict)} min, "
+            f"+{rescued} rescued."
+        )
+    elif booked_conflict > 0 and plan_conflict <= 0:
+        bits.append(
+            "Booked week has a station conflict of "
+            f"{_whole_minutes(booked_conflict)} min. This plan does not reserve those passes."
+        )
+    aurora = next((text for text in report.decisions if "no X-band site between" in text), "")
+    if aurora:
+        bits.append(f"Coverage gap. {aurora}")
+    return "".join(f"<p class='alert'>{escape(text)}</p>" for text in bits)
+
+
+def _rescued_gb(report: Report) -> str:
+    for text in report.decisions:
+        marker = "would lose "
+        if marker in text and " GB" in text:
+            return text.split(marker, 1)[1].split(" during", 1)[0]
+    return ""
+
+
+def _feed(report: Report, scenario: str) -> str:
+    if scenario == "budget" and report.duty_capped is not None:
+        windows = report.duty_capped.windows
+    else:
+        windows = report.windows
+    ordered = sorted(windows, key=lambda item: (item.aos, item.satellite_name, item.station_label))
+    groups: dict[datetime, list[tuple[int, PassWindow]]] = {}
+    for index, item in enumerate(ordered):
+        day = item.aos.replace(hour=0, minute=0, second=0, microsecond=0)
+        groups.setdefault(day, []).append((index, item))
+    blocks: list[str] = []
+    first = True
+    for day in sorted(groups):
+        rows = groups[day]
+        key_count = sum(1 for _index, item in rows if item.decision in _KEY)
+        opened = " open" if scenario == "budget" and first and key_count else ""
+        first = False
+        only_nominal = report.duty_capped is None
+        concealed = "" if scenario == "budget" or only_nominal else " hidden"
+        cards = "".join(_pass_card(item, scenario, index) for index, item in rows)
+        blocks.append(
+            f"<details class='day' data-scenario='{scenario}'{opened}{concealed}>"
+            f"<summary>{day:%d %b} · {key_count} key decisions · {len(rows)} passes</summary>"
+            f"{cards}</details>"
+        )
+    return "".join(blocks)
+
+
+def _pass_card(item: PassWindow, scenario: str, index: int) -> str:
+    show = scenario == "budget" and item.decision in _KEY
+    klass = "card show" if show else "card"
+    checked = " checked" if item.kept else ""
+    net = _net(item.provider)
+    net_class = "net-ksat" if net == "KSAT" else "net-aws" if net == "AWS" else ""
+    basis = ""
+    if item.price_basis == "illustrative":
+        basis = " · illustrative, not a tariff"
+    delta = item.price_usd - (item.kept_price_usd if item.kept else 0.0)
+    if item.kept and abs(item.price_usd - item.kept_price_usd) < 0.005:
+        delta_text = "same as booked"
+    elif item.kept:
+        delta_text = f"plan {money(item.kept_price_usd)} vs booked {money(item.price_usd)}"
+    else:
+        delta_text = f"not reserved, {money(item.price_usd)} stays with the booked week"
+    move = ""
+    if item.moved_to:
+        move = f" {item.station_label} → {item.moved_to}."
+    return (
+        f"<article class='{klass}' data-scenario='{scenario}' data-decision='{item.decision}' "
+        f"data-sat='{escape(item.satellite_name)}' data-band='{escape(item.band)}' "
+        f"data-net='{escape(net)}' data-kept='{'1' if item.kept else '0'}' "
+        f"data-plan='{cents(item.kept_price_usd)}' data-book='{cents(item.price_usd)}'>"
+        f"<label class='tick'><input type='checkbox'{checked}> Include in week</label>"
+        f"<h3 class='when'>{escape(_when(item))}</h3>"
+        "<p class='meta'>"
+        f"<span class='badge'>{escape(item.satellite_name)}</span>"
+        f"<span class='badge'>{escape(_band(item.band))}</span>"
+        f"<span class='badge {net_class}'>{escape(net)} · {escape(item.station_label)}</span>"
+        f"<span class='badge {_decision_class(item.decision)}'>{escape(_DECISION[item.decision])}</span>"
+        "</p>"
+        f"<p class='nums'>{escape(_minutes(item.duration_s))} · {escape(gb(item.expected_bytes))} · "
+        f"{escape(_rate(item.usd_per_min))}{escape(basis)} · "
+        f"<b>{escape(money(item.kept_price_usd if item.kept else item.price_usd))}</b></p>"
+        f"<p class='fine'>{escape(delta_text)}.{escape(move)} "
+        f"Delta vs leaving it on the booked invoice: {escape(money(delta))}.</p>"
+        f"</article>"
+    )
+
+
+def _decision_class(decision: str) -> str:
+    return decision if decision in _DECISION else "dropped"
+
+
+def _map_tab(report: Report) -> str:
+    chart, note = _pass_map(report.windows) if report.windows else ("", "")
+    return (
+        "<section class='panel' data-panel='map' id='map'>"
+        "<h2 class='section'>Pass map</h2>"
+        "<p class='fine'>Every booked pass. Filled dots stay in the recommended week. "
+        "Hollow dots are left unbought. S-band stays its own booking.</p>"
+        f"{chart}<p class='note'>{escape(note)}</p>"
+        f"<p class='note'>{escape(_rescue(report))}</p>"
+        f"{_working(report)}"
+        "</section>"
+    )
+
+
+def _working(report: Report) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    saving_bits = "".join(
+        f"<li><b>{escape(item.label)}, {escape(money(item.usd))}</b> {escape(item.detail)}</li>"
+        for item in report.savings
+    )
+    plans = "".join(_plan_line(plan) for plan in report.plans)
+    decisions = "".join(f"<li>{escape(text)}</li>" for text in report.decisions)
+    assumptions = "".join(f"<li>{escape(line)}</li>" for line in report.assumptions)
+    accounted = report.accounted
+    lead = (
+        f"Accounted loss stays {gb(accounted.loss_bytes)}. "
+        f"Actually missing stays {gb(accounted.actually_missing_bytes)}. "
+        f"{report.pair_test_note} {report.aws_only_note}"
+    )
+    return (
+        "<details>"
+        "<summary>Working numbers and audit</summary>"
+        "<div class='inner'>"
+        f"<p>{escape(lead)}</p>"
+        f"<p>End fill {_end_line(booked, recommended)}. "
+        f"Recommended peak {escape(gb(recommended.peak_bytes))}, "
+        f"booked peak {escape(gb(booked.peak_bytes))}.</p>"
+        "<h3>Where the money goes</h3>"
+        f"<ul>{saving_bits}</ul>"
+        f"{_cadence(report)}"
+        "<h3>The four plans</h3>"
+        f"<ul>{plans}</ul>"
+        "<h3>Why these passes</h3>"
+        f"<ol>{decisions}</ol>"
+        "<h3>Assumptions</h3>"
+        f"<ul>{assumptions}</ul>"
+        f"<p>{escape(_duty_line(report))}</p>"
+        "</div></details>"
+    )
+
+
+def _sell(report: Report) -> str:
+    illustrative = any(item.price_basis == "illustrative" for item in report.windows)
+    note = ""
+    if illustrative:
+        note = (
+            "<p class='fine'>KSAT rates on this timeline are illustrative demo rates, "
+            "not a tariff. AWS Punta Arenas wideband is the published on-demand rate.</p>"
+        )
+    return (
+        "<section class='panel' data-panel='sell' id='sell'>"
+        "<h2 class='section'>Sell capacity</h2>"
+        f"{note}"
+        f"<div class='stations'>{_station_cards(_budget_windows(report), 'budget')}"
+        f"{_station_cards(report.windows, 'nominal')}</div>"
+        f"{_list_form(report.windows)}"
+        "</section>"
+    )
+
+
+def _budget_windows(report: Report) -> list[PassWindow]:
+    if report.duty_capped is not None and report.duty_capped.windows:
+        return report.duty_capped.windows
+    return report.windows
+
+
+def _station_cards(windows: list[PassWindow], scenario: str) -> str:
+    if not windows:
+        return ""
+    grouped: dict[str, list[PassWindow]] = {}
+    for item in windows:
+        grouped.setdefault(item.station_label, []).append(item)
+    hidden = "" if scenario == "budget" else " hidden"
+    cards: list[str] = []
+    for label in sorted(grouped):
+        rows = grouped[label]
+        reserved = sum(1 for item in rows if item.kept)
+        open_count = len(rows) - reserved
+        sample = rows[0]
+        rates = sorted({(item.band, item.usd_per_min, item.price_basis) for item in rows})
+        rate_bits = []
+        for band, usd, basis in rates:
+            suffix = ", illustrative, not a tariff" if basis == "illustrative" else ", published"
+            rate_bits.append(f"{_band(band)} {_rate(usd)}{suffix}")
+        cards.append(
+            f"<article class='station' data-sell='{scenario}'{hidden}>"
+            f"<h3>{escape(label)}</h3>"
+            f"<p class='meta'><span class='badge net-{_net(sample.provider).lower()}'>"
+            f"{escape(_net(sample.provider))}</span> "
+            f"<span class='badge'>{escape(sample.site_name)}</span></p>"
+            f"<p class='nums'>{len(rows)} listed · {reserved} reserved · {open_count} open</p>"
+            f"<p class='fine'>{escape('; '.join(rate_bits))}.</p>"
+            "</article>"
+        )
+    return "".join(cards)
+
+
+def _list_form(windows: list[PassWindow]) -> str:
+    if not windows:
+        return ""
+    labels = sorted({item.station_label for item in windows})
+    options = "".join(f"<option>{escape(label)}</option>" for label in labels)
+    sample = min(windows, key=lambda item: (item.usd_per_min, item.station_label))
+    rate = (
+        f"{sample.usd_per_min:.0f}"
+        if sample.usd_per_min == int(sample.usd_per_min)
+        else f"{sample.usd_per_min:.2f}"
+    )
+    return (
+        "<form class='sell station' id='list-form'>"
+        "<h3>List antenna window (demo)</h3>"
+        "<p class='fine'>Preview only. Nothing is sent to a network.</p>"
+        f"<label>Station<select name='station'>{options}</select></label>"
+        "<label>Band<select name='band'><option>X-band</option><option>S-band</option></select></label>"
+        "<label>Window<input name='window' placeholder='UTC window'></label>"
+        f"<label>$/min<input name='rate' inputmode='decimal' value='{rate}'></label>"
+        "<p><button type='submit'>List Antenna Window (Demo)</button></p>"
+        "<ul id='demo-listings'></ul>"
+        "</form>"
     )
 
 
@@ -433,24 +652,22 @@ def _pass_map(windows: list[PassWindow]) -> tuple[str, str]:
 
     row_heights = []
     for site in sites:
-        deepest = 1
-        for day in days:
-            deepest = max(deepest, cell_rows(len(grouped.get((site, day), []))))
+        deepest = max(cell_rows(len(grouped.get((site, day), []))) for day in days)
         row_heights.append(deepest * pitch + 8)
     width = label_w + len(days) * day_w
     height = header + sum(row_heights) + 4
     parts = [
         f'<svg viewBox="0 0 {width:.0f} {height:.0f}" role="img" '
-        'aria-label="Booked passes by site. Filled dots are kept.">',
+        'aria-label="Booked passes by site. Filled dots are kept.">'
     ]
     for index, day in enumerate(days):
         x = label_w + index * day_w
-        parts.append(f'<text x="{x + 2:.1f}" y="12" fill="#93a0b5" font-size="10">{day.day}</text>')
+        parts.append(f'<text x="{x + 2:.1f}" y="12" fill="#5c6b80" font-size="10">{day.day}</text>')
     top = header
     moves: list[str] = []
     for site, row_h in zip(sites, row_heights, strict=True):
         parts.append(
-            f'<text x="0" y="{top + row_h / 2:.1f}" fill="#e8eef7" font-size="10">{escape(site)}</text>'
+            f'<text x="0" y="{top + 12:.1f}" fill="#172033" font-size="10">{escape(site)}</text>'
         )
         for index, day in enumerate(days):
             cell = sorted(
@@ -458,13 +675,13 @@ def _pass_map(windows: list[PassWindow]) -> tuple[str, str]:
             )
             for offset, item in enumerate(cell):
                 cx = label_w + index * day_w + 4 + (offset % cols) * pitch
-                cy = top + 6 + (offset // cols) * pitch
+                cy = top + 8 + (offset // cols) * pitch
                 if item.kept:
-                    fill = "#7ee0ff"
-                    stroke = "#e7c27a" if item.moved_to else "none"
+                    fill = "#0b6bcb"
+                    stroke = "#9a6700" if item.moved_to else "none"
                 else:
                     fill = "none"
-                    stroke = "#8b93a7"
+                    stroke = "#8aa0b8"
                 parts.append(
                     f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.3" fill="{fill}" '
                     f'stroke="{stroke}" stroke-width="1.2">'
@@ -479,11 +696,10 @@ def _pass_map(windows: list[PassWindow]) -> tuple[str, str]:
     if moves:
         note = f"{note} {' '.join(dict.fromkeys(moves))}."
     legend = (
-        "<ul class='legend'><li><i style='background:#7ee0ff'></i>Kept</li>"
-        "<li><i style='background:transparent;border:1px solid #8b93a7'></i>Unbought</li></ul>"
+        "<ul class='legend'><li><i style='background:#0b6bcb'></i>Kept</li>"
+        "<li><i style='background:#fff;border:1px solid #8aa0b8'></i>Unbought</li></ul>"
     )
-    figure = "<figure>" + "".join(parts) + legend + "</figure>"
-    return figure, note
+    return "<figure>" + "".join(parts) + legend + "</figure>", note
 
 
 def _cadence(report: Report) -> str:
@@ -492,18 +708,20 @@ def _cadence(report: Report) -> str:
         return ""
     sites = sorted({item.site_name for item in report.windows if item.band == "S"})
     where = sites[0] if len(sites) == 1 else "the command sites"
-    chart = _day_bars(rows)
-    booked = sum(booked_n for _day, booked_n, _kept in rows)
-    kept = sum(kept_n for _day, _booked_n, kept_n in rows)
-    return f"<p>Command contacts at {escape(where)}. {booked} booked, {kept} kept.</p>{chart}"
+    booked = sum(count for _day, count, _kept in rows)
+    kept = sum(count for _day, _booked, count in rows)
+    return (
+        f"<p>Command contacts at {escape(where)}. {booked} booked, {kept} kept. "
+        "S-band is a separate booking from X-band.</p>"
+        f"{_day_bars(rows)}"
+    )
 
 
 def _command_days(windows: list[PassWindow]) -> list[tuple[datetime, int, int]]:
     command = [item for item in windows if item.band == "S"]
     if not command:
         return []
-    start = min(item.aos for item in command)
-    origin = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    origin = min(item.aos for item in command).replace(hour=0, minute=0, second=0, microsecond=0)
     stop = max(item.aos for item in command)
     days: list[tuple[datetime, int, int]] = []
     cursor = origin
@@ -517,122 +735,34 @@ def _command_days(windows: list[PassWindow]) -> list[tuple[datetime, int, int]]:
 
 def _day_bars(rows: list[tuple[datetime, int, int]]) -> str:
     width = 640
-    height = 220
-    pad_l, pad_b, pad_t, pad_r = 32, 28, 12, 8
+    height = 200
+    pad_l, pad_b, pad_t, pad_r = 32, 26, 8, 8
     inner_w = width - pad_l - pad_r
     inner_h = height - pad_t - pad_b
     peak = max(max(booked, kept) for _day, booked, kept in rows) or 1
     group = inner_w / len(rows)
     bar = group * 0.28
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Command contacts by day">',
+        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Command contacts by day">'
     ]
-    for frac in (0, 0.5, 1):
-        y = pad_t + inner_h * (1 - frac)
-        label = str(round(peak * frac))
-        parts.append(
-            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{width - pad_r}" y2="{y:.1f}" '
-            f'stroke="rgba(232,238,247,0.12)"/>'
-        )
-        parts.append(f'<text x="0" y="{y + 4:.1f}" fill="#93a0b5" font-size="11">{label}</text>')
     for index, (day, booked, kept) in enumerate(rows):
-        gx = pad_l + index * group + group * 0.18
+        gx = pad_l + index * group + group * 0.16
         booked_h = inner_h * (booked / peak)
         kept_h = inner_h * (kept / peak)
+        base = pad_t + inner_h
         parts.append(
-            f'<rect x="{gx:.1f}" y="{pad_t + inner_h - booked_h:.1f}" width="{bar:.1f}" '
-            f'height="{booked_h:.1f}" rx="3" fill="#8b93a7">'
-            f"<title>Booked {booked}</title></rect>"
+            f'<rect x="{gx:.1f}" y="{base - booked_h:.1f}" width="{bar:.1f}" height="{booked_h:.1f}" '
+            f'rx="3" fill="#8aa0b8"><title>Booked {booked}</title></rect>'
         )
         parts.append(
-            f'<rect x="{gx + bar + 3:.1f}" y="{pad_t + inner_h - kept_h:.1f}" width="{bar:.1f}" '
-            f'height="{max(kept_h, 0):.1f}" rx="3" fill="#7ee0ff">'
-            f"<title>Kept {kept}</title></rect>"
+            f'<rect x="{gx + bar + 3:.1f}" y="{base - kept_h:.1f}" width="{bar:.1f}" '
+            f'height="{max(kept_h, 0):.1f}" rx="3" fill="#0b6bcb"><title>Kept {kept}</title></rect>'
         )
         parts.append(
-            f'<text x="{gx:.1f}" y="{height - 8}" fill="#93a0b5" font-size="11">{day.day}</text>'
+            f'<text x="{gx:.1f}" y="{height - 6}" fill="#5c6b80" font-size="11">{day.day}</text>'
         )
     parts.append("</svg>")
-    return (
-        "<figure>"
-        + "".join(parts)
-        + "<ul class='legend'><li><i style='background:#8b93a7'></i>Booked</li>"
-        "<li><i style='background:#7ee0ff'></i>Recommended</li></ul>"
-        "<figcaption>Day of the month. Gray is booked. Blue is still bought.</figcaption>"
-        "</figure>"
-    )
-
-
-def _credibility(report: Report) -> str:
-    aurora = next((text for text in report.decisions if "missed its" in text), "")
-    mask = _sentence(report, "5°")
-    price = _ksat_line(report)
-    cards = [text for text in (mask, price, aurora, report.pair_test_note) if text]
-    body = "".join(f"<article class='cred'><p>{escape(text)}</p></article>" for text in cards[:3])
-    return (
-        "<section>"
-        "<p class='kicker'>What is real</p>"
-        "<h2>The physics stays. The prices are labeled.</h2>"
-        f"{body}"
-        "</section>"
-    )
-
-
-def _sentence(report: Report, needle: str) -> str:
-    for line in report.assumptions:
-        if needle in line:
-            head, _sep, _rest = line.partition(". ")
-            return head if head.endswith(".") else head + "."
-    return ""
-
-
-def _ksat_line(report: Report) -> str:
-    for line in report.assumptions:
-        if "not a KSAT tariff" not in line:
-            continue
-        head, _sep, _rest = line.partition(". ")
-        first = head if head.endswith(".") else head + "."
-        return f"{first} They are not a KSAT tariff."
-    return ""
-
-
-def _method(report: Report) -> str:
-    booked = _by_key(report, "booked")
-    recommended = _by_key(report, "recommended")
-    saving_bits = "".join(
-        f"<li><b>{escape(item.label)}, {escape(money(item.usd))}</b> {escape(item.detail)}</li>"
-        for item in report.savings
-    )
-    plans = "".join(_plan_line(plan) for plan in report.plans)
-    decisions = "".join(f"<li>{escape(text)}</li>" for text in report.decisions)
-    assumptions = "".join(f"<li>{escape(line)}</li>" for line in report.assumptions)
-    accounted = report.accounted
-    lead = (
-        f"Accounted loss stays {gb(accounted.loss_bytes)}. "
-        f"Actually missing stays {gb(accounted.actually_missing_bytes)}. "
-        f"{report.pair_test_note} {report.aws_only_note}"
-    )
-    duty = _duty_line(report)
-    return (
-        "<details class='working'>"
-        "<summary>The working numbers</summary>"
-        "<div class='inner'>"
-        f"<p>{escape(lead)}</p>"
-        f"<p>Recommended misses {recommended.missed_count}, "
-        f"pending {recommended.pending_count}. Booked misses {booked.missed_count}, "
-        f"pending {booked.pending_count}. "
-        f"{escape(duty)}</p>"
-        "<h3>Where the money goes</h3>"
-        f"<ul>{saving_bits}</ul>"
-        f"{_cadence(report)}"
-        "<h3>The four plans</h3>"
-        f"<ul>{plans}</ul>"
-        "<h3>Why these passes</h3>"
-        f"<ol>{decisions}</ol>"
-        "<h3>Assumptions</h3>"
-        f"<ul>{assumptions}</ul>"
-        "</div></details>"
-    )
+    return "<figure>" + "".join(parts) + "</figure>"
 
 
 def _plan_line(plan: PlanScore) -> str:
@@ -650,6 +780,14 @@ def _plan_line(plan: PlanScore) -> str:
     )
 
 
+def _end_line(booked: PlanScore, recommended: PlanScore) -> str:
+    bits = []
+    for sat in recommended.ends:
+        other = next(item for item in booked.ends if item.name == sat.name)
+        bits.append(f"{sat.name} {gb(sat.end_bytes)} against {gb(other.end_bytes)} booked")
+    return ", ".join(bits)
+
+
 def _duty_line(report: Report) -> str:
     case = report.duty_case
     if case is None:
@@ -660,19 +798,15 @@ def _duty_line(report: Report) -> str:
         f"{hours(case.booked_latency_seconds)}, {_ontime_phrase(case)}. {_end_phrase(case)}"
     )
     cap = report.duty_capped
-    if (
-        cap is None
-        or cap.latency_cap_hours is None
-        or cap.recommended_cost_usd == case.recommended_cost_usd
-    ):
+    if cap is None or cap.latency_cap_hours is None:
+        return text
+    if cap.recommended_cost_usd == case.recommended_cost_usd:
         return text
     saved = cap.booked_cost_usd - cap.recommended_cost_usd
     return (
         text
         + f" A {cap.latency_cap_hours:.0f} h latency budget spends down to "
-        + f"{money(cap.recommended_cost_usd)} ({money(saved)} under booked), "
-        + f"latency {hours(cap.recommended_latency_seconds)} against "
-        + f"{hours(cap.booked_latency_seconds)} booked. {_end_phrase(cap)}"
+        + f"{money(cap.recommended_cost_usd)} ({money(saved)} under booked)."
     )
 
 
@@ -694,11 +828,167 @@ def _ontime_phrase(case: DutyCase) -> str:
     return f"on time {recommended} against {booked}"
 
 
-def _footer(report: Report) -> str:
-    return (
-        "<footer>"
-        f"<span>{escape(report.operator)}</span>"
-        '<a href="https://github.com/Robespierre17/ground-station-scheduler">Source</a>'
-        '<a href="https://robespierre17.github.io/">More demos</a>'
-        "</footer>"
+def _rescue(report: Report) -> str:
+    booked = _by_key(report, "booked")
+    recommended = _by_key(report, "recommended")
+    rescued = _rescued_gb(report)
+    line = (
+        f"{_whole_minutes(booked.conflict_seconds)} → "
+        f"{_whole_minutes(recommended.conflict_seconds)} minutes conflict"
     )
+    if rescued:
+        line = f"{line}, {rescued} rescued"
+    return line
+
+
+def _script() -> str:
+    return r"""
+(function () {
+  function money(value) {
+    var sign = value < 0 ? "-" : "";
+    var abs = Math.abs(value);
+    if (abs >= 10000) {
+      return sign + "$" + Math.floor((abs + 50) / 100).toLocaleString("en-US");
+    }
+    return sign + "$" + (abs / 100).toFixed(2);
+  }
+  function scenario() {
+    var active = document.querySelector(".scenario.on");
+    return active ? active.getAttribute("data-scenario") : "budget";
+  }
+  function rail() {
+    return document.querySelector('[data-rail="' + scenario() + '"]');
+  }
+  function apply() {
+    var sc = scenario();
+    var sat = document.getElementById("f-sat").value;
+    var band = document.getElementById("f-band").value;
+    var net = document.getElementById("f-net").value;
+    var view = document.getElementById("f-view").value;
+    document.querySelectorAll(".card").forEach(function (card) {
+      var ok = card.getAttribute("data-scenario") === sc;
+      if (sat !== "all" && card.getAttribute("data-sat") !== sat) ok = false;
+      if (band !== "all" && card.getAttribute("data-band") !== band) ok = false;
+      if (net !== "all" && card.getAttribute("data-net") !== net) ok = false;
+      var decision = card.getAttribute("data-decision");
+      if (view === "key" && decision !== "conflict" && decision !== "switched" && decision !== "deferred") ok = false;
+      if (view === "switched" && decision !== "conflict" && decision !== "switched") ok = false;
+      if (view === "dropped" && decision !== "dropped" && decision !== "deferred") ok = false;
+      card.classList.toggle("show", ok);
+    });
+    document.querySelectorAll("details.day").forEach(function (day) {
+      if (day.getAttribute("data-scenario") !== sc) {
+        day.hidden = true;
+        return;
+      }
+      var any = day.querySelector(".card.show");
+      day.hidden = !any;
+      if (view !== "key") day.open = true;
+    });
+    document.querySelectorAll("[data-rail]").forEach(function (node) {
+      node.hidden = node.getAttribute("data-rail") !== sc;
+    });
+    document.querySelectorAll("[data-sell]").forEach(function (node) {
+      node.hidden = node.getAttribute("data-sell") !== sc;
+    });
+  }
+  function unchanged(sc) {
+    var cards = document.querySelectorAll('.card[data-scenario="' + sc + '"]');
+    for (var i = 0; i < cards.length; i++) {
+      var box = cards[i].querySelector("input");
+      var kept = cards[i].getAttribute("data-kept") === "1";
+      if (box.checked !== kept) return false;
+    }
+    return true;
+  }
+  function cart() {
+    var sc = scenario();
+    var node = rail();
+    if (!node || node.getAttribute("data-mode") === "booked") return;
+    var box = node.querySelector("[data-total]");
+    var badge = node.querySelector("[data-modified]");
+    if (unchanged(sc)) {
+      box.textContent = node.getAttribute("data-official");
+      badge.hidden = true;
+      return;
+    }
+    var total = 0;
+    document.querySelectorAll('.card[data-scenario="' + sc + '"] input:checked').forEach(function (input) {
+      total += Number(input.closest(".card").getAttribute("data-plan"));
+    });
+    box.textContent = money(total);
+    badge.hidden = false;
+    badge.textContent = "Modified demo selection";
+  }
+  document.querySelectorAll(".scenario").forEach(function (button) {
+    button.addEventListener("click", function () {
+      document.querySelectorAll(".scenario").forEach(function (item) {
+        item.classList.toggle("on", item === button);
+      });
+      apply();
+    });
+  });
+  ["f-sat", "f-band", "f-net", "f-view"].forEach(function (id) {
+    document.getElementById(id).addEventListener("change", apply);
+  });
+  document.querySelectorAll(".card input").forEach(function (input) {
+    input.addEventListener("change", function () {
+      var node = rail();
+      if (node) node.setAttribute("data-mode", "custom");
+      cart();
+    });
+  });
+  document.querySelectorAll("[data-compare]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var sc = scenario();
+      var node = rail();
+      node.setAttribute("data-mode", "booked");
+      document.querySelectorAll('.card[data-scenario="' + sc + '"] input').forEach(function (input) {
+        input.checked = true;
+      });
+      node.querySelector("[data-total]").textContent = node.getAttribute("data-booked");
+      var badge = node.querySelector("[data-modified]");
+      badge.hidden = false;
+      badge.textContent = "Showing the booked week";
+    });
+  });
+  document.querySelectorAll("[data-reset]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var sc = scenario();
+      var node = rail();
+      node.setAttribute("data-mode", "plan");
+      document.querySelectorAll('.card[data-scenario="' + sc + '"] input').forEach(function (input) {
+        input.checked = input.closest(".card").getAttribute("data-kept") === "1";
+      });
+      cart();
+    });
+  });
+  document.querySelectorAll("[data-reserve]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      button.parentElement.parentElement.querySelector("[data-confirm]").hidden = false;
+    });
+  });
+  function show(tab) {
+    document.querySelectorAll("[data-panel]").forEach(function (panel) {
+      panel.classList.toggle("active", panel.getAttribute("data-panel") === tab);
+    });
+    document.querySelectorAll("[data-tab]").forEach(function (button) {
+      button.classList.toggle("on", button.getAttribute("data-tab") === tab);
+    });
+  }
+  document.querySelectorAll("[data-tab]").forEach(function (button) {
+    button.addEventListener("click", function () { show(button.getAttribute("data-tab")); });
+  });
+  var form = document.getElementById("list-form");
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var data = new FormData(form);
+    var item = document.createElement("li");
+    item.textContent = "Demo listing: " + data.get("station") + " · " + data.get("band") + " · " + data.get("window") + " · $" + data.get("rate") + "/min. Not sent to a network.";
+    document.getElementById("demo-listings").prepend(item);
+  });
+  var initial = (location.hash || "#book").slice(1);
+  if (initial === "map" || initial === "sell" || initial === "book") show(initial);
+  apply();
+})();
+"""

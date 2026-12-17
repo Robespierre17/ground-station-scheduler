@@ -29,6 +29,11 @@ def _cents(amount: float) -> Decimal:
     return Decimal(f"{amount:.6f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def cents(amount: float) -> int:
+    """Price in integer cents, half up, stable across CPython versions."""
+    return int(_cents(amount) * 100)
+
+
 def money(usd: float) -> str:
     """Dollars. Whole dollars from $100 up, otherwise cents."""
     sign = "-" if usd < 0 else ""

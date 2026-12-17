@@ -204,14 +204,19 @@ class DutyCase(BaseModel):
     booked_passes: int
     recommended_passes: int
     unbought_passes: int
+    booked_conflict_seconds: float = 0.0
+    recommended_conflict_seconds: float = 0.0
     recommended_delivered_bytes: float
     booked_latency_seconds: float
     recommended_latency_seconds: float
     booked_ontime_fraction: float
     recommended_ontime_fraction: float
     latency_cap_hours: float | None = None
+    booked_delivered_bytes: float = 0.0
     booked_ends: list[SatEnd] = Field(default_factory=list)
     recommended_ends: list[SatEnd] = Field(default_factory=list)
+    savings: list[Saving] = Field(default_factory=list)
+    windows: list[PassWindow] = Field(default_factory=list)
 
 
 class PassWindow(BaseModel):
@@ -219,10 +224,20 @@ class PassWindow(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    satellite_name: str
     site_name: str
     station_label: str
+    provider: str
     band: str
     aos: datetime
+    los: datetime
+    duration_s: float
+    price_usd: float
+    kept_price_usd: float
+    usd_per_min: float
+    expected_bytes: float
+    price_basis: str
+    decision: str
     kept: bool
     moved_to: str | None = None
 
