@@ -31,6 +31,7 @@ from gss.models import (
     MissedCollect,
     Offer,
     Outage,
+    PassWindow,
     Plan,
     PlanScore,
     Report,
@@ -90,14 +91,19 @@ def _duty_case(report: Report, duty: float, cap_hours: float | None) -> DutyCase
         booked_passes=booked.passes,
         recommended_passes=recommended.passes,
         unbought_passes=booked.passes - recommended.passes,
+        booked_conflict_seconds=booked.conflict_seconds,
+        recommended_conflict_seconds=recommended.conflict_seconds,
         recommended_delivered_bytes=recommended.delivered_bytes,
         booked_latency_seconds=booked.latency_seconds,
         recommended_latency_seconds=recommended.latency_seconds,
         booked_ontime_fraction=booked.ontime_fraction,
         recommended_ontime_fraction=recommended.ontime_fraction,
         latency_cap_hours=cap_hours,
+        booked_delivered_bytes=booked.delivered_bytes,
         booked_ends=booked.ends,
         recommended_ends=recommended.ends,
+        savings=list(report.savings),
+        windows=list(report.windows),
     )
 
 
@@ -124,6 +130,7 @@ def _assemble(
     )
     scores = [score_plan(catalog, plan, collect_duty=collect_duty) for plan in plans]
     recommended = next(plan for plan in plans if plan.key == "recommended")
+    booked_plan = next(plan for plan in plans if plan.key == "booked")
     booked_score = next(item for item in scores if item.key == "booked")
     rec_score = next(item for item in scores if item.key == "recommended")
     decisions = [item.text for item in recommended.decisions]
@@ -150,6 +157,7 @@ def _assemble(
         pair_test_unbought=_pair_test_unbought(catalog.offers, recommended.offers),
         pair_test_note=_pair_test_note(catalog.offers, recommended.offers),
         aws_only_note=_aws_note(catalog, collect_duty),
+        windows=_pass_windows(booked_plan, recommended),
     )
 
 
@@ -597,6 +605,56 @@ def _fleet_latency(catalog: Catalog, plan: list[Offer], collect_duty: float) -> 
     if denominator <= 0:
         return 0.0
     return numerator / denominator
+
+
+def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
+    """Booked contacts, flagged when the recommendation still buys them."""
+    rec_by_root = {_root(offer.id): offer for offer in recommended.offers}
+    kept_providers: dict[str, set[str]] = defaultdict(set)
+    for offer in booked.offers:
+        if _root(offer.id) in rec_by_root:
+            kept_providers[offer.group_id].add(offer.provider)
+    windows: list[PassWindow] = []
+    for offer in booked.offers:
+        root = _root(offer.id)
+        chosen = rec_by_root.get(root)
+        kept = chosen is not None
+        destination = None
+        if chosen is not None and chosen.station_label != offer.station_label:
+            destination = chosen.station_label
+        others = kept_providers.get(offer.group_id, set())
+        switched = (not kept) and any(provider != offer.provider for provider in others)
+        if destination:
+            decision = "conflict"
+        elif switched:
+            decision = "switched"
+        elif not kept and offer.payload and offer.band == "X":
+            decision = "deferred"
+        elif not kept:
+            decision = "dropped"
+        else:
+            decision = "reserved"
+        windows.append(
+            PassWindow(
+                satellite_name=offer.satellite_name,
+                site_name=offer.site_name,
+                station_label=offer.station_label,
+                provider=offer.provider,
+                band=offer.band,
+                aos=offer.aos,
+                los=offer.los,
+                duration_s=offer.duration_s,
+                price_usd=offer.price_usd,
+                kept_price_usd=chosen.price_usd if chosen is not None else offer.price_usd,
+                usd_per_min=offer.usd_per_min,
+                expected_bytes=offer.expected_bytes,
+                price_basis=offer.price_basis,
+                decision=decision,
+                kept=kept,
+                moved_to=destination,
+            )
+        )
+    return windows
 
 
 def _pair_test_unbought(booked: tuple[Offer, ...], recommended: tuple[Offer, ...]) -> int:

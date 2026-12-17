@@ -115,10 +115,13 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     assert "$128,239" in html
     assert "Command cadence" in html
     assert "Passes deferred, not saved" in html
-    assert "left aboard" in html
+    assert "less aboard" in html
     assert "End fill" in html
     assert "latency budget" in html
-    assert "Not a booking service" in html
+    assert "Book Passes" in html
+    assert "Sell Capacity" in html
+    assert "Reserve Week Plan" in html
+    assert "Not a booking service" not in html
     checked = Path("examples/helios-schedule.html").read_text(encoding="utf-8")
     assert checked == html
 
