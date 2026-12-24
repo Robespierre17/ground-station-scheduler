@@ -240,6 +240,17 @@ class PassWindow(BaseModel):
     decision: str
     kept: bool
     moved_to: str | None = None
+    group_id: str = ""
+    pair_station_label: str | None = None
+    pair_provider: str | None = None
+    pair_price_usd: float | None = None
+    pair_kept_price_usd: float | None = None
+    pair_price_basis: str | None = None
+    pair_usd_per_min: float | None = None
+    pair_duration_s: float | None = None
+    pair_expected_bytes: float | None = None
+    pair_aos: datetime | None = None
+    pair_los: datetime | None = None
 
 
 class Accounted(BaseModel):

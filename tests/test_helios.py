@@ -121,9 +121,55 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     assert "Book Passes" in html
     assert "Sell Capacity" in html
     assert "Reserve Week Plan" in html
+    assert "Compare Booked" in html
+    assert "Recommended plan" in html
     assert "Not a booking service" not in html
+    assert "Delta vs leaving it on the booked invoice" not in html
+    assert "not reserved," not in html
+    assert "Uber" not in html
+    assert "Lyft" not in html
+    assert "Switched from KSAT" in html
+    assert "Saves $412 versus the booked week" in html
+    assert "Punta Arenas PA-1" in html
+    assert "Punta Arenas 1" in html
+    assert "Moved Troll TR-3 to Troll TR-4" in html
+    assert "4.0 h" in html
+    assert "2.2 h booked" in html
+    assert "Not booked: deferred" in html
+    assert "Same as booked" in html
+    assert ">Cadence<" in html
+    assert ">Deferred<" in html
+    assert ">Network decision<" in html
+    assert "$54,071" in html
+    assert "$3,702" in html
+    assert "$861" in html
+    assert "illustrative, not a tariff" in html
+    assert "published" in html
+    assert "S-band" in html
+    assert "class='windows'" in html
+    assert ">Open<" in html
     checked = Path("examples/helios-schedule.html").read_text(encoding="utf-8")
     assert checked == html
+
+
+def test_key_decisions_lead_with_network_switches(report) -> None:  # type: ignore[no-untyped-def]
+    html = render_page(report)
+    budget = report.duty_capped
+    assert budget is not None
+    switches = [item for item in budget.windows if item.decision == "switched"]
+    assert len(switches) == 2
+    assert all(item.pair_station_label == "Punta Arenas 1" for item in switches)
+    assert all(item.pair_price_usd == 250.0 for item in switches)
+    first_day = html.split("18 Jan ·", 1)[1].split("</details>", 1)[0]
+    switch_at = first_day.find("data-decision='switched'")
+    deferred_at = first_day.find("data-decision='deferred'")
+    assert 0 <= switch_at < deferred_at
+    assert "AWS · Punta Arenas 1" in first_day
+    assert "$412" in first_day
+    assert "$250" in first_day
+    conflict = next(item for item in report.windows if item.decision == "conflict")
+    assert conflict.moved_to == "Troll TR-4"
+    assert conflict.pair_station_label == "Troll TR-4"
 
 
 def test_a_shorter_canonical_file_schedules() -> None:

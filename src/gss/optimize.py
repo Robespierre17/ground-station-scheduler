@@ -611,7 +611,9 @@ def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
     """Booked contacts, flagged when the recommendation still buys them."""
     rec_by_root = {_root(offer.id): offer for offer in recommended.offers}
     kept_providers: dict[str, set[str]] = defaultdict(set)
+    booked_by_group: dict[str, list[Offer]] = defaultdict(list)
     for offer in booked.offers:
+        booked_by_group[offer.group_id].append(offer)
         if _root(offer.id) in rec_by_root:
             kept_providers[offer.group_id].add(offer.provider)
     windows: list[PassWindow] = []
@@ -634,6 +636,7 @@ def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
             decision = "dropped"
         else:
             decision = "reserved"
+        pair = _pair_offer(offer, decision, chosen, booked_by_group, rec_by_root)
         windows.append(
             PassWindow(
                 satellite_name=offer.satellite_name,
@@ -652,9 +655,42 @@ def _pass_windows(booked: Plan, recommended: Plan) -> list[PassWindow]:
                 decision=decision,
                 kept=kept,
                 moved_to=destination,
+                group_id=offer.group_id,
+                pair_station_label=None if pair is None else pair.station_label,
+                pair_provider=None if pair is None else pair.provider,
+                pair_price_usd=None if pair is None else pair.price_usd,
+                pair_kept_price_usd=None if pair is None else pair.price_usd,
+                pair_price_basis=None if pair is None else pair.price_basis,
+                pair_usd_per_min=None if pair is None else pair.usd_per_min,
+                pair_duration_s=None if pair is None else pair.duration_s,
+                pair_expected_bytes=None if pair is None else pair.expected_bytes,
+                pair_aos=None if pair is None else pair.aos,
+                pair_los=None if pair is None else pair.los,
             )
         )
     return windows
+
+
+def _pair_offer(
+    offer: Offer,
+    decision: str,
+    chosen: Offer | None,
+    booked_by_group: dict[str, list[Offer]],
+    rec_by_root: dict[str, Offer],
+) -> Offer | None:
+    """The other side of a network switch, or the dish a conflict moves onto."""
+    if decision == "conflict" and chosen is not None:
+        return chosen
+    if decision != "switched":
+        return None
+    mates = [
+        item
+        for item in booked_by_group.get(offer.group_id, [])
+        if item.provider != offer.provider and _root(item.id) in rec_by_root
+    ]
+    if not mates:
+        return None
+    return min(mates, key=lambda item: (item.aos, item.id))
 
 
 def _pair_test_unbought(booked: tuple[Offer, ...], recommended: tuple[Offer, ...]) -> int:
