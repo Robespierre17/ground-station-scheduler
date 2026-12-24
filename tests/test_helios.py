@@ -128,11 +128,13 @@ def test_page_is_a_phone_document(report) -> None:  # type: ignore[no-untyped-de
     assert "not reserved," not in html
     assert "Uber" not in html
     assert "Lyft" not in html
-    assert "Switched from KSAT" in html
-    assert "Saves $412 versus the booked week" in html
+    assert "Booked week paid both passes. Dropping the duplicate KSAT pass saves $412." in html
+    assert "Booked week paid both passes. Dropping the duplicate KSAT pass saves $404." in html
+    assert "Saves $412 versus the booked week" not in html
     assert "Punta Arenas PA-1" in html
     assert "Punta Arenas 1" in html
-    assert "Moved Troll TR-3 to Troll TR-4" in html
+    assert "Conflict fix: Troll TR-3 was double-booked. This pass moves to Troll TR-4." in html
+    assert "Same price, $421." in html
     assert "4.0 h" in html
     assert "2.2 h booked" in html
     assert "Not booked: deferred" in html

@@ -647,15 +647,14 @@ def _compare_card(item: PassWindow, scenario: str) -> str:
     if item.decision == "switched":
         plan_cost = pair_kept
         book_cost = item.price_usd + pair_price
-        saved = item.price_usd
-        note = f"Switched from {_net(item.provider)}. Saves {money(saved)} versus the booked week."
+        note = _switch_note(item)
         left_badge = "Booked"
         right_badge = "Reserved"
         tick = "Reserve chosen pass"
     else:
         plan_cost = item.kept_price_usd
         book_cost = item.price_usd
-        note = f"Moved {item.station_label} to {item.moved_to}."
+        note = _conflict_note(item)
         left_badge = "Conflict"
         right_badge = "Reserved"
         tick = "Reserve moved pass"
@@ -718,10 +717,42 @@ def _compare_card(item: PassWindow, scenario: str) -> str:
     )
 
 
+def _switch_note(item: PassWindow) -> str:
+    """Say why the saving is the dropped invoice, when both passes were booked."""
+    network = _net(item.provider)
+    if item.pair_station_label and item.pair_price_usd is not None:
+        return (
+            f"Booked week paid both passes. "
+            f"Dropping the duplicate {network} pass saves {money(item.price_usd)}."
+        )
+    chosen = item.pair_kept_price_usd
+    if chosen is None:
+        chosen = item.pair_price_usd
+    if chosen is None:
+        return f"Switched from {network}."
+    return f"Switched from {network}. Saves {money(item.price_usd - chosen)}."
+
+
+def _conflict_note(item: PassWindow) -> str:
+    destination = item.moved_to or item.pair_station_label or item.station_label
+    same_price = abs(item.price_usd - item.kept_price_usd) < 0.005
+    price = (
+        f"Same price, {money(item.kept_price_usd)}."
+        if same_price
+        else f"Price {money(item.kept_price_usd)}."
+    )
+    return (
+        f"Conflict fix: {item.station_label} was double-booked. "
+        f"This pass moves to {destination}. {price}"
+    )
+
+
 def _book_compare_note(item: PassWindow) -> str:
     if item.decision == "conflict":
         return f"Booked on {item.station_label}."
-    return "Same as booked. Both networks stay on the booked week."
+    if item.pair_station_label and item.pair_price_usd is not None:
+        return "Same as booked. Both networks stay on the booked week."
+    return "Same as booked."
 
 
 def _decision_class(decision: str) -> str:
