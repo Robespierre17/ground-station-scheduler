@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from gss.formatutil import money
-from gss.pricing import is_payload, quote_contact
+from gss.pricing import is_payload, quote_aws_station, quote_contact
 
 
 def test_aws_wideband_rounds_up_to_the_published_minute() -> None:
@@ -51,3 +51,17 @@ def test_payload_floor() -> None:
     assert is_payload("X", 1.0)
     assert is_payload("S", 1_500_000) is False
     assert is_payload(None, 10_000_000)
+
+
+def test_ohio_wideband_uses_the_published_ohio_rate() -> None:
+    quote = quote_aws_station("ohio", True, 120)
+    assert quote.usd_per_min == 22
+    assert quote.usd == 44
+    assert quote.basis == "published"
+
+
+def test_unknown_aws_station_and_negative_duration_fail() -> None:
+    with pytest.raises(KeyError, match="not-a-site"):
+        quote_aws_station("not-a-site", True, 60)
+    with pytest.raises(ValueError, match="duration"):
+        quote_aws_station("ohio", True, -5)
